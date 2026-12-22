@@ -10,14 +10,15 @@ from .state import GameState
 
 def create_dm(db_path="mistralko.db"):
     state = GameState(db_path)
+    rules = Rules()
     if not state.characters():
         state.set_rooms(["gate-hall", "guard-post", "broken-gate", "dry-well"], "broken-gate")
         state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
         state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
         state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
-        state.set_combat({"active": True, "round": 1, "current_turn": "ada"})
+        rules.start_combat(state, "ada")
     llm = MistralLLM(os.environ["MISTRAL_API_KEY"])
-    return DM(state, Rules(), llm)
+    return DM(state, rules, llm)
 
 
 class Handler(BaseHTTPRequestHandler):

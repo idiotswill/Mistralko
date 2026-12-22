@@ -8,8 +8,8 @@ and narrate what happens. Take only ONE action per turn (attack, move, flee, or 
 item); you may read the state freely before acting. Rules and state changes happen ONLY
 through tool calls and the engine's responses - never invent state changes in your
 narration. If a tool refuses an action, explain the refusal to the player in character.
-After your action, narrate EVERY engine event in order: dice rolls, hits, damage,
-monster actions, and deaths. Keep narration vivid but concise."""
+After your action, narrate EVERY engine event in order: initiative, dice rolls, hits,
+damage, monster actions, and deaths. Keep narration vivid but concise."""
 
 ACTION_TOOLS = ("attack", "move", "flee", "use_item")
 
@@ -36,11 +36,15 @@ class DM:
         self.llm = llm
         self.actor_id = actor_id
         self.state.recover_stale_turns()
+        combat = self.state.combat()
+        if combat and "order" not in combat:
+            self.state.set_combat(None)
 
     def take_turn(self, player_input):
         turn_id = self.state.start_turn(player_input)
         try:
-            narration, events = self._run_loop(player_input)
+            initial_events = self._begin_if_needed()
+            narration, events = self._run_loop(player_input, initial_events)
             self.state.complete_turn(turn_id, narration)
             return {
                 "turn_id": turn_id,
@@ -52,7 +56,18 @@ class DM:
             self.state.fail_turn(turn_id, str(e))
             raise TurnFailed(turn_id, str(e))
 
-    def _run_loop(self, player_input):
+    def _begin_if_needed(self):
+        combat = self.state.combat()
+        if combat and combat["active"] and not combat.get("started"):
+            events = self.rules.advance_to_player_turn(self.state)
+            combat = self.state.combat()
+            if combat:
+                combat["started"] = True
+                self.state.set_combat(combat)
+            return events
+        return []
+
+    def _run_loop(self, player_input, initial_events):
         messages = [
             {
                 "role": "system",
@@ -62,8 +77,10 @@ class DM:
         for turn in self.state.history():
             messages.append({"role": "user", "content": turn["player_input"]})
             messages.append({"role": "assistant", "content": turn["narration"]})
+        events = list(initial_events)
+        if events:
+            messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
         messages.append({"role": "user", "content": player_input})
-        events = []
         acted = False
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
@@ -84,7 +101,11 @@ class DM:
                 follow_up = []
                 if result.get("action") in ACTION_TOOLS and not result.get("refused"):
                     acted = True
-                    follow_up = self.rules.monster_turn(self.state, self.actor_id)
+                    end_event = self.rules.check_end(self.state)
+                    if end_event:
+                        follow_up = [end_event]
+                    else:
+                        follow_up = self.rules.advance_to_player_turn(self.state)
                     events.extend(follow_up)
                 messages.append({
                     "role": "tool",

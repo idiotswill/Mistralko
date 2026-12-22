@@ -24,6 +24,70 @@ class Rules:
             result["damage"] = self.roll(damage_sides) + damage_bonus
         return result
 
+    def start_combat(self, state, pc_id):
+        combatants = [pc_id] + [m["id"] for m in state.monsters() if m["alive"]]
+        rolls = [(self.rng.randint(1, 20), cid) for cid in combatants]
+        order = [cid for _, cid in sorted(rolls, key=lambda r: -r[0])]
+        state.set_combat({
+            "active": True, "round": 0, "order": order,
+            "turn_index": len(order) - 1, "pc_id": pc_id, "started": False,
+        })
+
+    def current_actor(self, state):
+        combat = state.combat()
+        if not combat or not combat.get("order"):
+            return None
+        return combat["order"][combat["turn_index"]]
+
+    def check_end(self, state):
+        combat = state.combat()
+        if not combat or not combat["active"]:
+            return None
+        if not any(m["alive"] for m in state.monsters()):
+            state.set_combat(None)
+            return {"event": "victory"}
+        pc = state.character(combat["pc_id"])
+        if not pc or not pc["alive"]:
+            state.set_combat(None)
+            return {"event": "defeat"}
+        return None
+
+    def advance_to_player_turn(self, state):
+        combat = state.combat()
+        events = []
+        if not combat or not combat["active"]:
+            return events
+        combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
+        if combat["turn_index"] == 0:
+            combat["round"] += 1
+        while True:
+            actor_id = combat["order"][combat["turn_index"]]
+            if actor_id == combat["pc_id"]:
+                state.set_combat(combat)
+                return events
+            monster = state.monster(actor_id)
+            if monster is not None and monster["alive"]:
+                pc = state.character(combat["pc_id"])
+                if not pc["alive"]:
+                    state.set_combat(None)
+                    events.append({"event": "defeat"})
+                    return events
+                if monster["room"] == pc["room"]:
+                    result = self.resolve_attack(monster["name"], pc, 1, 6, 1)
+                    if result["hit"]:
+                        result["pc_hp"] = self._damage_character(state, pc["id"], result["damage"])
+                    events.append(result)
+                    if not state.character(pc["id"])["alive"]:
+                        state.set_combat(None)
+                        events.append({"event": "defeat"})
+                        return events
+                else:
+                    events.append({"event": "hold", "monster": monster["id"]})
+            combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
+            if combat["turn_index"] == 0:
+                combat["round"] += 1
+            state.set_combat(combat)
+
     def get_state_tool(self, state):
         return {"snapshot": state.snapshot()}
 
@@ -37,7 +101,7 @@ class Rules:
             return refuse("character is not alive")
         if not target or not target["alive"]:
             return refuse("target is not alive")
-        if combat["current_turn"] != actor_id:
+        if self.current_actor(state) != actor_id:
             return refuse("not your turn")
         if target["room"] != actor["room"]:
             return refuse("target is not in your room")
@@ -77,7 +141,7 @@ class Rules:
         combat = state.combat()
         if not combat or not combat["active"]:
             return refuse("not in combat")
-        if combat["current_turn"] != actor_id:
+        if self.current_actor(state) != actor_id:
             return refuse("not your turn")
         return self.move(state, actor_id, state.safe_room(), action="flee")
 
@@ -94,33 +158,6 @@ class Rules:
         state.update_character(actor_id, hp=new_hp)
         state.set_inventory(actor_id, remaining)
         return {"action": "use_item", "item": item, "hp": new_hp}
-
-    def monster_turn(self, state, actor_id):
-        combat = state.combat()
-        events = []
-        if not combat or not combat["active"]:
-            return events
-        actor = state.character(actor_id)
-        for monster in state.monsters():
-            if monster["alive"] and monster["room"] == actor["room"]:
-                result = self.resolve_attack(monster["name"], actor, 1, 6, 1)
-                if result["hit"]:
-                    result["pc_hp"] = self._damage_character(state, actor_id, result["damage"])
-                events.append(result)
-                if not state.character(actor_id)["alive"]:
-                    break
-        living = [m for m in state.monsters() if m["alive"]]
-        if not living:
-            state.set_combat(None)
-            events.append({"event": "victory"})
-        elif not state.character(actor_id)["alive"]:
-            state.set_combat(None)
-            events.append({"event": "defeat"})
-        else:
-            combat["round"] += 1
-            combat["current_turn"] = actor_id
-            state.set_combat(combat)
-        return events
 
     def _damage_character(self, state, char_id, amount):
         char = state.character(char_id)

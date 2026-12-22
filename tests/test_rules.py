@@ -13,7 +13,7 @@ class RulesTest(unittest.TestCase):
 
     def test_attack_refused_when_not_your_turn(self):
         combat = self.state.combat()
-        combat["current_turn"] = "skel1"
+        combat["turn_index"] = combat["order"].index("skel1")
         self.state.set_combat(combat)
         result = self.rules.attack(self.state, "ada", "skel1")
         self.assertTrue(result["refused"])
@@ -50,9 +50,40 @@ class RulesTest(unittest.TestCase):
     def test_victory_when_all_monsters_dead(self):
         self.state.update_monster("skel1", hp=0, alive=False)
         self.state.update_monster("skel2", hp=0, alive=False)
-        events = self.rules.monster_turn(self.state, "ada")
-        self.assertIn({"event": "victory"}, events)
+        event = self.rules.check_end(self.state)
+        self.assertEqual(event, {"event": "victory"})
         self.assertIsNone(self.state.combat())
+
+    def test_start_combat_rolls_initiative(self):
+        state = GameState()
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
+        rules = Rules(FixedRng([10, 18, 5]))
+        rules.start_combat(state, "ada")
+        combat = state.combat()
+        self.assertEqual(combat["order"], ["skel1", "ada", "skel2"])
+        self.assertEqual(combat["round"], 0)
+        self.assertFalse(combat["started"])
+
+    def test_leading_monster_acts_before_player(self):
+        from mistralko.dm import DM
+        from mistralko.llm import ScriptedLLM
+
+        state = GameState()
+        state.set_rooms(["gate-hall", "broken-gate"], "broken-gate")
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        rules = Rules(FixedRng([10, 18, 15, 3]))
+        rules.start_combat(state, "ada")
+        dm = DM(state, rules, ScriptedLLM([narration("The skeleton lunges first.")]))
+        result = dm.take_turn("I ready my blade")
+        self.assertEqual(state.character("ada")["hp"], 16)
+        self.assertEqual(result["events"][0]["attacker"], "Skeleton")
+        combat = state.combat()
+        self.assertEqual(combat["order"][combat["turn_index"]], "ada")
+        self.assertTrue(combat["started"])
+        self.assertEqual(combat["round"], 1)
 
 
 class FixedRngTest(unittest.TestCase):

@@ -9,8 +9,8 @@ calls rules tools, and narrates the outcome. Pure Python 3.12 stdlib — no depe
 ## Architecture
 
 - `mistralko/state.py` — SQLite-backed game state: characters, monsters, combat, turns
-- `mistralko/rules.py` — deterministic rules engine: dice, attacks, damage, movement,
-  opportunity attacks, items, victory/defeat
+- `mistralko/rules.py` — deterministic rules engine: initiative rolls and turn order,
+  dice, attacks, damage, movement, opportunity attacks, items, victory/defeat
 - `mistralko/tools.py` — tool schemas exposed to the LLM + dispatch
 - `mistralko/llm.py` — Mistral API client (45s timeout, one retry) + `ScriptedLLM` for tests
 - `mistralko/dm.py` — DM turn loop: interpret → tools → engine → narrate.

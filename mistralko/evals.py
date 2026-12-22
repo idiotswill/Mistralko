@@ -33,7 +33,10 @@ def make_dm(rng_values, responses, setup=None):
     state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
     state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
     state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
-    state.set_combat({"active": True, "round": 1, "current_turn": "ada"})
+    state.set_combat({
+        "active": True, "round": 1, "order": ["ada", "skel1", "skel2"],
+        "turn_index": 0, "pc_id": "ada", "started": True,
+    })
     if setup:
         setup(state)
     llm = ScriptedLLM(responses)

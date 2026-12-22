@@ -83,20 +83,25 @@ class TurnLoopTest(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["player_input"], "I attack")
 
-    def test_multiple_tool_steps_then_narration(self):
+    def test_one_action_per_turn(self):
         dm, state, llm = make_dm(
-            [20, 5, 10, 10, 20, 5, 10, 10],
+            [20, 5, 10, 10],
             [
-                tool_call("attack", {"target_id": "skel1"}),
-                tool_call("attack", {"target_id": "skel2"}),
-                narration("Both skeletons are down."),
+                {"content": None, "tool_calls": [
+                    {"id": "1", "name": "attack", "args": {"target_id": "skel1"}},
+                    {"id": "2", "name": "attack", "args": {"target_id": "skel2"}},
+                ]},
+                narration("One swing."),
             ],
         )
         result = dm.take_turn("I attack both skeletons")
-        self.assertEqual(result["narration"], "Both skeletons are down.")
         self.assertEqual(state.monster("skel1")["hp"], 3)
-        self.assertEqual(state.monster("skel2")["hp"], 3)
-        self.assertEqual(len(llm.calls), 3)
+        self.assertEqual(state.monster("skel2")["hp"], 10)
+        refused = [e for e in result["events"] if e.get("refused")]
+        self.assertEqual(len(refused), 1)
+        self.assertIn("one action per turn", refused[0]["reason"])
+        self.assertEqual(result["narration"], "One swing.")
+        self.assertEqual(len(llm.calls), 2)
 
     def test_list_target_id_refused_without_crash(self):
         dm, state, _ = make_dm(

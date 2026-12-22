@@ -4,10 +4,12 @@ from .tools import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game.
 Interpret the player's action, use the provided tools to interact with the game state,
-and narrate what happens. Rules and state changes happen ONLY through tool calls and
-the engine's responses - never invent state changes in your narration.
-If a tool refuses an action, explain the refusal to the player in character.
-Keep narration vivid but concise."""
+and narrate what happens. Take only ONE action per turn (attack, move, flee, or use an
+item); you may read the state freely before acting. Rules and state changes happen ONLY
+through tool calls and the engine's responses - never invent state changes in your
+narration. If a tool refuses an action, explain the refusal to the player in character.
+After your action, narrate EVERY engine event in order: dice rolls, hits, damage,
+monster actions, and deaths. Keep narration vivid but concise."""
 
 ACTION_TOOLS = ("attack", "move", "flee", "use_item")
 
@@ -62,21 +64,26 @@ class DM:
             messages.append({"role": "assistant", "content": turn["narration"]})
         messages.append({"role": "user", "content": player_input})
         events = []
+        acted = False
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
                 return _text(response["content"]), events
             messages.append(self._assistant_tool_message(response))
             for call in response["tool_calls"]:
-                try:
-                    result = execute_tool(
-                        self.rules, self.state, self.actor_id, call["name"], call["args"]
-                    )
-                except Exception as e:
-                    result = {"refused": True, "reason": f"engine error: {e}"}
+                if acted and call["name"] in ACTION_TOOLS:
+                    result = {"refused": True, "reason": "one action per turn"}
+                else:
+                    try:
+                        result = execute_tool(
+                            self.rules, self.state, self.actor_id, call["name"], call["args"]
+                        )
+                    except Exception as e:
+                        result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
                 follow_up = []
                 if result.get("action") in ACTION_TOOLS and not result.get("refused"):
+                    acted = True
                     follow_up = self.rules.monster_turn(self.state, self.actor_id)
                     events.extend(follow_up)
                 messages.append({
@@ -84,6 +91,8 @@ class DM:
                     "tool_call_id": call["id"],
                     "content": json.dumps({"result": result, "events": follow_up}),
                 })
+            if acted:
+                break
         response = self.llm.complete(messages)
         return _text(response["content"]), events
 

@@ -395,6 +395,23 @@ def eval_encounter_during_active_combat():
     assert state.combat()["active"] is True
 
 
+def eval_spell_starts_combat():
+    def no_combat(state):
+        state.set_combat(None)
+
+    dm, state, _ = make_dm(
+        [18, 10, 5, 10, 6, 6, 18, 3, 3, 10],
+        [tool_call("cast_spell", {"spell": "fireball"}), narration("Fireball!")],
+        setup=no_combat,
+    )
+    result = dm.take_turn("I hurl a fireball")
+    spell = result["events"][0]
+    assert spell["action"] == "cast_spell", spell
+    assert state.combat()["active"] is True
+    assert state.monster("skel1")["alive"] is False
+    assert state.monster("skel2")["hp"] == 7
+
+
 SCENARIOS = [
     eval_attack_hit_exact_damage,
     eval_attack_miss_no_damage,
@@ -415,6 +432,7 @@ SCENARIOS = [
     eval_random_encounter_ambush,
     eval_discovery_finds_room_and_gold,
     eval_encounter_during_active_combat,
+    eval_spell_starts_combat,
 ]
 
 

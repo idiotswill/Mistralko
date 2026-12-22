@@ -251,15 +251,23 @@ class Rules:
         return result
 
     def cast_spell(self, state, actor_id, spell):
-        combat, error = self._validate_actor_turn(state, actor_id)
-        if error:
-            return error
+        combat = state.combat()
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
         if spell != "fireball":
             return refuse("M2 spell subset: only 'fireball' is available")
-        actor = state.character(actor_id)
         targets = [m for m in state.monsters() if m["alive"] and m["room"] == actor["room"]]
         if not targets:
             return refuse("no targets in your room")
+        if not combat or not combat["active"]:
+            self.start_combat(state, actor_id)
+            combat = state.combat()
+            combat["started"] = True
+            combat["turn_index"] = combat["order"].index(actor_id)
+            state.set_combat(combat)
+        elif self.current_actor(state) != actor_id:
+            return refuse("not your turn")
         error = self._consume_action(combat, "cast_spell")
         if error:
             return error

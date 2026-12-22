@@ -65,6 +65,7 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(snapshot["characters"][0]["hp"], 20)
         self.assertEqual(len(self.state.history()), 0)
         self.assertEqual(len(snapshot["monsters"]), 2)
+        self.assertIsNone(snapshot["combat"])
 
     def test_api_key_from_file(self):
         import os

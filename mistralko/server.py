@@ -37,7 +37,6 @@ def setup_encounter(state, rules):
     state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
     state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
     state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
-    rules.start_combat(state, "ada")
 
 
 def create_dm(db_path="mistralko.db"):

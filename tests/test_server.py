@@ -39,6 +39,33 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(result["narration"], "Hello from the DM!")
         self.assertEqual(len(self.state.history()), 1)
 
+    def test_get_index(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/") as response:
+            body = response.read().decode()
+        self.assertIn("Mistralko", body)
+        self.assertIn("<html", body)
+
+    def test_reset_starts_fresh_game(self):
+        from mistralko.evals import FixedRng
+
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/turn",
+            data=json.dumps({"input": "hello"}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        urllib.request.urlopen(request).read()
+        self.assertEqual(len(self.state.history()), 1)
+        self.state.db.execute("UPDATE characters SET hp=5 WHERE id='ada'")
+        self.state.db.commit()
+        dm = server.Handler.dm
+        dm.rules.rng = FixedRng([18, 10, 5])
+        request = urllib.request.Request(f"http://127.0.0.1:{self.port}/reset", data=b"{}")
+        with urllib.request.urlopen(request) as response:
+            snapshot = json.loads(response.read())
+        self.assertEqual(snapshot["characters"][0]["hp"], 20)
+        self.assertEqual(len(self.state.history()), 0)
+        self.assertEqual(len(snapshot["monsters"]), 2)
+
     def test_unknown_path_404(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(f"http://127.0.0.1:{self.port}/nope")

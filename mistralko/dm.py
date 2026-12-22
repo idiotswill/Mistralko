@@ -1,0 +1,70 @@
+import json
+
+from .llm import LLMError
+from .tools import TOOL_SCHEMAS, execute_tool
+
+SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game.
+Interpret the player's action, use the provided tools to interact with the game state,
+and narrate what happens. Rules and state changes happen ONLY through tool calls and
+the engine's responses - never invent state changes in your narration.
+If a tool refuses an action, explain the refusal to the player in character.
+Keep narration vivid but concise."""
+
+ACTION_TOOLS = ("attack", "move", "flee", "use_item")
+
+
+class TurnFailed(Exception):
+    def __init__(self, turn_id, error):
+        super().__init__(error)
+        self.turn_id = turn_id
+        self.error = error
+
+
+class DM:
+    def __init__(self, state, rules, llm, actor_id="ada"):
+        self.state = state
+        self.rules = rules
+        self.llm = llm
+        self.actor_id = actor_id
+        self.state.recover_stale_turns()
+
+    def take_turn(self, player_input):
+        turn_id = self.state.start_turn(player_input)
+        try:
+            narration, events = self._run_loop(player_input)
+            self.state.complete_turn(turn_id, narration)
+            return {
+                "turn_id": turn_id,
+                "narration": narration,
+                "events": events,
+                "state": self.state.snapshot(),
+            }
+        except Exception as e:
+            self.state.fail_turn(turn_id, str(e))
+            raise TurnFailed(turn_id, str(e))
+
+    def _run_loop(self, player_input):
+        messages = [
+            {
+                "role": "system",
+                "content": SYSTEM_PROMPT + "\n\nGAME STATE:\n" + json.dumps(self.state.snapshot()),
+            }
+        ]
+        for turn in self.state.history():
+            messages.append({"role": "user", "content": turn["player_input"]})
+            messages.append({"role": "assistant", "content": turn["narration"]})
+        messages.append({"role": "user", "content": player_input})
+        events = []
+        for _ in range(2):
+            response = self.llm.complete(messages, TOOL_SCHEMAS)
+            if not response["tool_calls"]:
+                return response["content"], events
+            for call in response["tool_calls"]:
+                result = execute_tool(
+                    self.rules, self.state, self.actor_id, call["name"], call["args"]
+                )
+                events.append(result)
+                if result.get("action") in ACTION_TOOLS and not result.get("refused"):
+                    events.extend(self.rules.monster_turn(self.state, self.actor_id))
+            messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
+        raise LLMError("model did not produce narration")

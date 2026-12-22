@@ -1,0 +1,48 @@
+import json
+import unittest
+import urllib.error
+import urllib.request
+from http.server import HTTPServer
+
+from mistralko import server
+from mistralko.evals import make_dm, narration
+
+
+class ServerTest(unittest.TestCase):
+    def setUp(self):
+        dm, self.state, _ = make_dm([], [narration("Hello from the DM!")])
+        server.Handler.dm = dm
+        self.httpd = HTTPServer(("127.0.0.1", 0), server.Handler)
+        self.port = self.httpd.server_address[1]
+        import threading
+
+        threading.Thread(target=self.httpd.serve_forever, daemon=True).start()
+
+    def tearDown(self):
+        self.httpd.shutdown()
+
+    def test_get_state(self):
+        with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/state") as response:
+            snapshot = json.loads(response.read())
+        self.assertEqual(snapshot["characters"][0]["name"], "Ada")
+        self.assertEqual(len(snapshot["monsters"]), 2)
+
+    def test_post_turn(self):
+        request = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/turn",
+            data=json.dumps({"input": "hello"}).encode(),
+            headers={"Content-Type": "application/json"},
+        )
+        with urllib.request.urlopen(request) as response:
+            result = json.loads(response.read())
+        self.assertEqual(result["narration"], "Hello from the DM!")
+        self.assertEqual(len(self.state.history()), 1)
+
+    def test_unknown_path_404(self):
+        with self.assertRaises(urllib.error.HTTPError) as ctx:
+            urllib.request.urlopen(f"http://127.0.0.1:{self.port}/nope")
+        self.assertEqual(ctx.exception.code, 404)
+
+
+if __name__ == "__main__":
+    unittest.main()

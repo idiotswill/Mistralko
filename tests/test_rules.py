@@ -1,0 +1,100 @@
+import unittest
+
+from mistralko.rules import Rules
+from mistralko.state import GameState
+
+from mistralko.evals import FixedRng, make_dm, tool_call, narration
+
+
+class RulesTest(unittest.TestCase):
+    def setUp(self):
+        self.dm, self.state, self.llm = make_dm([], [])
+        self.rules = self.dm.rules
+
+    def test_attack_refused_when_not_your_turn(self):
+        combat = self.state.combat()
+        combat["current_turn"] = "skel1"
+        self.state.set_combat(combat)
+        result = self.rules.attack(self.state, "ada", "skel1")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "not your turn")
+
+    def test_attack_refused_for_target_in_other_room(self):
+        self.state.update_monster("skel1", room="guard-post")
+        result = self.rules.attack(self.state, "ada", "skel1")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "target is not in your room")
+
+    def test_attack_refused_without_combat(self):
+        self.state.set_combat(None)
+        result = self.rules.attack(self.state, "ada", "skel1")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "no active combat")
+
+    def test_flee_refused_outside_combat(self):
+        self.state.set_combat(None)
+        result = self.rules.flee(self.state, "ada")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "not in combat")
+
+    def test_potion_refused_when_not_in_inventory(self):
+        result = self.rules.use_item(self.state, "ada", "rope")
+        self.assertTrue(result["refused"])
+        self.assertIn("no rope in inventory", result["reason"])
+
+    def test_potion_heal_capped_at_max_hp(self):
+        result = self.rules.use_item(self.state, "ada", "potion")
+        self.assertEqual(result["hp"], 20)
+        self.assertEqual(self.state.character("ada")["inventory"], [])
+
+    def test_victory_when_all_monsters_dead(self):
+        self.state.update_monster("skel1", hp=0, alive=False)
+        self.state.update_monster("skel2", hp=0, alive=False)
+        events = self.rules.monster_turn(self.state, "ada")
+        self.assertIn({"event": "victory"}, events)
+        self.assertIsNone(self.state.combat())
+
+
+class FixedRngTest(unittest.TestCase):
+    def test_unexpected_roll_raises(self):
+        rng = FixedRng([])
+        with self.assertRaises(AssertionError):
+            rng.randint(1, 20)
+
+
+class TurnLoopTest(unittest.TestCase):
+    def test_plain_narration_without_tools(self):
+        dm, state, _ = make_dm([], [narration("You hesitate.")])
+        result = dm.take_turn("I wait")
+        self.assertEqual(result["narration"], "You hesitate.")
+        self.assertEqual(result["events"], [])
+        self.assertEqual(len(state.history()), 1)
+
+    def test_failed_turn_excluded_from_history_and_retry_works(self):
+        dm, state, llm = make_dm([], [])
+        with self.assertRaises(Exception) as ctx:
+            dm.take_turn("I attack")
+        self.assertEqual(ctx.exception.turn_id, 1)
+        self.assertEqual(state.history(), [])
+        llm.responses.append(narration("Recovered."))
+        result = dm.take_turn("I attack")
+        self.assertEqual(result["narration"], "Recovered.")
+        history = state.history()
+        self.assertEqual(len(history), 1)
+        self.assertEqual(history[0]["player_input"], "I attack")
+
+    def test_stale_running_turn_released_on_init(self):
+        dm, state, _ = make_dm([], [])
+        turn_id = state.start_turn("stuck turn")
+        state.db.execute("UPDATE turns SET created_at=0 WHERE id=?", (turn_id,))
+        state.db.commit()
+        from mistralko.dm import DM
+
+        DM(state, dm.rules, dm.llm)
+        row = state.db.execute("SELECT status, error FROM turns WHERE id=?", (turn_id,)).fetchone()
+        self.assertEqual(row["status"], "failed")
+        self.assertEqual(row["error"], "stale turn released")
+
+
+if __name__ == "__main__":
+    unittest.main()

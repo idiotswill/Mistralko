@@ -206,15 +206,23 @@ class Rules:
         return {"snapshot": state.snapshot()}
 
     def attack(self, state, actor_id, target_id):
-        combat, error = self._validate_actor_turn(state, actor_id)
-        if error:
-            return error
+        combat = state.combat()
+        actor = state.character(actor_id)
         target = state.monster(target_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
         if not target or not target["alive"]:
             return refuse("target is not alive")
-        actor = state.character(actor_id)
         if target["room"] != actor["room"]:
             return refuse("target is not in your room")
+        if not combat or not combat["active"]:
+            self.start_combat(state, actor_id)
+            combat = state.combat()
+            combat["started"] = True
+            combat["turn_index"] = combat["order"].index(actor_id)
+            state.set_combat(combat)
+        elif self.current_actor(state) != actor_id:
+            return refuse("not your turn")
         error = self._consume_action(combat, "attack")
         if error:
             return error

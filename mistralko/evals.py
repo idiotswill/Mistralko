@@ -273,6 +273,22 @@ def eval_hidden_blocks_monsters():
     assert state.combat()["hidden"] is False
 
 
+def eval_attack_starts_combat():
+    def no_combat(state):
+        state.set_combat(None)
+
+    dm, state, _ = make_dm(
+        [18, 10, 5, 20, 5, 10, 10],
+        [tool_call("attack", {"target_id": "skel1"}), narration("Steel drawn!")],
+        setup=no_combat,
+    )
+    result = dm.take_turn("I attack the skeleton")
+    attack = result["events"][0]
+    assert attack["action"] == "attack" and attack["hit"] is True, attack
+    assert state.combat()["active"] is True
+    assert state.monster("skel1")["hp"] == 3
+
+
 SCENARIOS = [
     eval_attack_hit_exact_damage,
     eval_attack_miss_no_damage,
@@ -287,6 +303,7 @@ SCENARIOS = [
     eval_reaction_limits_opportunity_attacks,
     eval_stunned_skips_turn,
     eval_hidden_blocks_monsters,
+    eval_attack_starts_combat,
 ]
 
 

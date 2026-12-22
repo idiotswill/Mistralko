@@ -10,7 +10,9 @@ and engine responses - never invent state changes in your narration. If a tool r
 an action, explain the refusal to the player in character. Narrate EVERY engine event in
 order as tactical prose: initiative, dice rolls (note advantage/disadvantage), hits,
 damage, conditions, monster actions, and deaths. End your narration by handing the turn
-back to the player (e.g. 'What do you do?'). Keep narration vivid but concise."""
+back to the player (e.g. 'What do you do?'). If there is no active combat,
+attacking a monster in your room starts a new fight; you can also use the New Game
+button to restart. Keep narration vivid but concise."""
 
 ACTION_TOOLS = ("attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready", "use_item")
 TURN_ENDING = ACTION_TOOLS + ("offhand_attack", "wait")
@@ -135,10 +137,13 @@ class DM:
         return self._fallback_narration(events)
 
     def _fallback_narration(self, events):
+        reasons = []
         lines = []
         for e in events:
             if e.get("refused"):
-                lines.append(e.get("reason", "That did not work."))
+                reason = e.get("reason", "That did not work.")
+                if reason not in reasons:
+                    reasons.append(reason)
             elif e.get("action") in ("attack", "offhand_attack", "readied_attack"):
                 if e.get("hit"):
                     lines.append(f"{e.get('attacker')} hits {e.get('target')} for {e.get('damage')} damage.")
@@ -159,6 +164,8 @@ class DM:
                 lines.append(f"A monster closes in on you.")
             elif e.get("attacker"):
                 lines.append(f"{e.get('attacker')} attacks you: {'hit for ' + str(e.get('damage')) if e.get('hit') else 'miss'}.")
+        if reasons:
+            lines.insert(0, "You can't do that right now: " + "; ".join(reasons) + ".")
         return " ".join(lines) or "The DM waits for your move. What do you do?"
 
     def _assistant_tool_message(self, response):

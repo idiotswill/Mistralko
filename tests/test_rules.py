@@ -80,11 +80,20 @@ class RulesTest(unittest.TestCase):
         self.assertTrue(result["refused"])
         self.assertEqual(result["reason"], "target is not in your room")
 
-    def test_attack_refused_without_combat(self):
+    def test_attack_starts_combat_when_none_active(self):
         self.state.set_combat(None)
+        self.rules.rng = FixedRng([18, 10, 5, 5])
+        result = self.rules.attack(self.state, "ada", "skel1")
+        self.assertNotIn("refused", result)
+        self.assertEqual(result["action"], "attack")
+        self.assertTrue(self.state.combat()["active"])
+
+    def test_attack_refused_for_dead_target_without_combat(self):
+        self.state.set_combat(None)
+        self.state.update_monster("skel1", alive=False)
         result = self.rules.attack(self.state, "ada", "skel1")
         self.assertTrue(result["refused"])
-        self.assertEqual(result["reason"], "no active combat")
+        self.assertEqual(result["reason"], "target is not alive")
 
     def test_flee_refused_outside_combat(self):
         self.state.set_combat(None)
@@ -176,6 +185,14 @@ class TurnLoopTest(unittest.TestCase):
         )
         result = dm.take_turn("hello")
         self.assertEqual(result["narration"], "The DM waits for your move. What do you do?")
+
+    def test_fallback_dedupes_refusals(self):
+        dm, state, _ = make_dm([], [])
+        text = dm._fallback_narration([
+            {"refused": True, "reason": "no active combat"},
+            {"refused": True, "reason": "no active combat"},
+        ])
+        self.assertEqual(text, "You can't do that right now: no active combat.")
 
     def test_empty_history_narration_skipped(self):
         dm, state, _ = make_dm([], [narration("Hello")])

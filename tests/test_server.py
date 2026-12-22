@@ -20,6 +20,7 @@ class ServerTest(unittest.TestCase):
 
     def tearDown(self):
         self.httpd.shutdown()
+        self.httpd.server_close()
 
     def test_get_state(self):
         with urllib.request.urlopen(f"http://127.0.0.1:{self.port}/state") as response:

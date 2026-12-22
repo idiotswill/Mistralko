@@ -11,11 +11,13 @@ class GameState:
             """
             CREATE TABLE IF NOT EXISTS characters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
-                ac INTEGER, room TEXT, inventory TEXT, alive INTEGER
+                ac INTEGER, room TEXT, inventory TEXT, alive INTEGER,
+                conditions TEXT DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS monsters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
-                ac INTEGER, room TEXT, alive INTEGER
+                ac INTEGER, room TEXT, alive INTEGER,
+                conditions TEXT DEFAULT '[]'
             );
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS turns(
@@ -24,6 +26,11 @@ class GameState:
             );
             """
         )
+        for table in ("characters", "monsters"):
+            cols = [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]
+            if "conditions" not in cols:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN conditions TEXT DEFAULT '[]'")
+        self.db.commit()
 
     def set_rooms(self, rooms, safe_room):
         self._set_meta("rooms", json.dumps(rooms))
@@ -37,14 +44,16 @@ class GameState:
 
     def create_character(self, id, name, hp, ac, room, inventory=None):
         self.db.execute(
-            "INSERT INTO characters VALUES(?,?,?,?,?,?,?,1)",
+            "INSERT INTO characters(id,name,hp,max_hp,ac,room,inventory,alive,conditions) "
+            "VALUES(?,?,?,?,?,?,?,1,'[]')",
             (id, name, hp, hp, ac, room, json.dumps(inventory or [])),
         )
         self.db.commit()
 
     def spawn_monster(self, id, name, hp, ac, room):
         self.db.execute(
-            "INSERT INTO monsters VALUES(?,?,?,?,?,?,1)",
+            "INSERT INTO monsters(id,name,hp,max_hp,ac,room,alive,conditions) "
+            "VALUES(?,?,?,?,?,?,1,'[]')",
             (id, name, hp, hp, ac, room),
         )
         self.db.commit()
@@ -86,6 +95,7 @@ class GameState:
             "id": row["id"], "name": row["name"], "hp": row["hp"],
             "max_hp": row["max_hp"], "ac": row["ac"], "room": row["room"],
             "inventory": json.loads(row["inventory"]), "alive": bool(row["alive"]),
+            "conditions": json.loads(row["conditions"] or "[]"),
         }
 
     def _monster(self, row):
@@ -93,7 +103,44 @@ class GameState:
             "id": row["id"], "name": row["name"], "hp": row["hp"],
             "max_hp": row["max_hp"], "ac": row["ac"], "room": row["room"],
             "alive": bool(row["alive"]),
+            "conditions": json.loads(row["conditions"] or "[]"),
         }
+
+    def _table_for(self, id):
+        if self.db.execute("SELECT 1 FROM characters WHERE id=?", (id,)).fetchone():
+            return "characters"
+        if self.db.execute("SELECT 1 FROM monsters WHERE id=?", (id,)).fetchone():
+            return "monsters"
+        return None
+
+    def get_conditions(self, id):
+        table = self._table_for(id)
+        if not table:
+            return []
+        row = self.db.execute(f"SELECT conditions FROM {table} WHERE id=?", (id,)).fetchone()
+        return json.loads(row["conditions"] or "[]") if row else []
+
+    def add_condition(self, id, condition):
+        table = self._table_for(id)
+        if not table:
+            return
+        current = self.get_conditions(id)
+        if condition not in current:
+            current.append(condition)
+            self.db.execute(
+                f"UPDATE {table} SET conditions=? WHERE id=?", (json.dumps(current), id)
+            )
+            self.db.commit()
+
+    def remove_condition(self, id, condition):
+        table = self._table_for(id)
+        if not table:
+            return
+        current = [c for c in self.get_conditions(id) if c != condition]
+        self.db.execute(
+            f"UPDATE {table} SET conditions=? WHERE id=?", (json.dumps(current), id)
+        )
+        self.db.commit()
 
     def combat(self):
         raw = self._get_meta("combat")

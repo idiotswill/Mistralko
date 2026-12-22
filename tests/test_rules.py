@@ -11,6 +11,61 @@ class RulesTest(unittest.TestCase):
         self.dm, self.state, self.llm = make_dm([], [])
         self.rules = self.dm.rules
 
+    def test_no_action_left_after_action(self):
+        self.rules.rng = FixedRng([5])
+        self.rules.attack(self.state, "ada", "skel1")
+        result = self.rules.dash(self.state, "ada")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "no action left this turn")
+
+    def test_movement_is_limited(self):
+        self.rules.rng = FixedRng([10])
+        self.rules.move(self.state, "ada", "guard-post")
+        result = self.rules.move(self.state, "ada", "broken-gate")
+        self.assertTrue(result["refused"])
+        self.assertEqual(result["reason"], "no movement left this turn")
+
+    def test_dash_grants_extra_movement(self):
+        self.rules.rng = FixedRng([10])
+        self.rules.dash(self.state, "ada")
+        result = self.rules.move(self.state, "ada", "guard-post")
+        self.assertNotIn("refused", result)
+        self.assertEqual(self.state.combat()["economy"]["movement"], 1)
+
+    def test_disengage_prevents_opportunity_attacks(self):
+        self.rules.disengage(self.state, "ada")
+        result = self.rules.move(self.state, "ada", "guard-post")
+        self.assertEqual(result["opportunity_attacks"], [])
+        self.assertEqual(self.state.combat()["economy"]["reaction"], True)
+
+    def test_ready_triggers_when_monster_chases(self):
+        from mistralko.dm import DM
+        from mistralko.llm import ScriptedLLM
+
+        state = GameState()
+        state.set_rooms(["gate-hall", "guard-post"], "broken-gate")
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="guard-post")
+        rules = Rules(FixedRng([18, 10, 20, 5, 10]))
+        rules.start_combat(state, "ada")
+        combat = state.combat()
+        combat["started"] = True
+        combat["turn_index"] = combat["order"].index("ada")
+        state.set_combat(combat)
+        rules.ready(state, "ada")
+        dm = DM(state, rules, ScriptedLLM([tool_call("wait"), narration("Readied!")]))
+        result = dm.take_turn("I wait")
+        actions = [e.get("action") for e in result["events"]]
+        self.assertIn("readied_attack", actions)
+        self.assertIn("chase", [e.get("event") for e in result["events"]])
+        self.assertEqual(state.monster("skel1")["hp"], 3)
+
+    def test_stunned_auto_fails_strength_save(self):
+        self.state.add_condition("skel1", "Stunned")
+        result = self.rules.saving_throw(self.state.monster("skel1"), "dexterity", 15)
+        self.assertTrue(result["auto_fail"])
+        self.assertFalse(result["success"])
+
     def test_attack_refused_when_not_your_turn(self):
         combat = self.state.combat()
         combat["turn_index"] = combat["order"].index("skel1")

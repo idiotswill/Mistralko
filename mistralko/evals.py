@@ -23,8 +23,28 @@ def tool_call(name, args=None):
     }
 
 
+def tool_calls(calls):
+    return {
+        "content": None,
+        "tool_calls": [
+            {"id": str(i + 1), "name": name, "args": args or {}}
+            for i, (name, args) in enumerate(calls)
+        ],
+    }
+
+
 def narration(text="Done."):
     return {"content": text, "tool_calls": []}
+
+
+def fresh_combat():
+    return {
+        "active": True, "round": 1, "order": ["ada", "skel1", "skel2"],
+        "turn_index": 0, "pc_id": "ada", "started": True,
+        "economy": {"action": True, "bonus": True, "reaction": True, "movement": 1},
+        "disengaged": False, "hidden": False, "dodging": False,
+        "readied": False, "last_action": None, "helped": [],
+    }
 
 
 def make_dm(rng_values, responses, setup=None):
@@ -33,10 +53,7 @@ def make_dm(rng_values, responses, setup=None):
     state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
     state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
     state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
-    state.set_combat({
-        "active": True, "round": 1, "order": ["ada", "skel1", "skel2"],
-        "turn_index": 0, "pc_id": "ada", "started": True,
-    })
+    state.set_combat(fresh_combat())
     if setup:
         setup(state)
     llm = ScriptedLLM(responses)
@@ -55,9 +72,8 @@ def eval_attack_hit_exact_damage():
     assert state.monster("skel1")["hp"] == 3, state.monster("skel1")
     assert state.monster("skel2")["hp"] == 10
     assert state.combat()["round"] == 2
-    engine_message = llm.calls[1]["messages"][-1]
-    assert engine_message["role"] == "tool"
-    assert '"damage": 7' in engine_message["content"]
+    tool_messages = [m for m in llm.calls[1]["messages"] if m.get("role") == "tool"]
+    assert any('"damage": 7' in m["content"] for m in tool_messages)
 
 
 def eval_attack_miss_no_damage():
@@ -74,16 +90,18 @@ def eval_attack_miss_no_damage():
 
 def eval_flee_provokes_opportunity_attacks():
     dm, state, _ = make_dm(
-        [20, 4, 10],
+        [20, 4],
         [tool_call("flee"), narration("You flee!")],
     )
     result = dm.take_turn("I flee to the broken gate")
     flee = result["events"][0]
     assert flee["action"] == "flee"
     attacks = flee["opportunity_attacks"]
-    assert len(attacks) == 2 and attacks[0]["damage"] == 5 and attacks[1]["hit"] is False
+    assert len(attacks) == 1 and attacks[0]["damage"] == 5, attacks
     ada = state.character("ada")
     assert ada["room"] == "broken-gate" and ada["hp"] == 15, ada
+    assert "Prone" in ada["conditions"]
+    assert state.combat()["economy"]["reaction"] is False
     assert state.combat()["active"] is True
 
 
@@ -98,9 +116,8 @@ def eval_unknown_room_refused():
     assert state.character("ada")["room"] == "gate-hall"
     assert state.combat()["round"] == 1
     assert len(result["events"]) == 1
-    engine_message = llm.calls[1]["messages"][-1]
-    assert engine_message["role"] == "tool"
-    assert "unknown room" in engine_message["content"]
+    engine_message = llm.calls[1]["messages"][-1]["content"]
+    assert "unknown room" in engine_message
 
 
 def eval_death_is_final():
@@ -141,6 +158,121 @@ def eval_inventory_persists_across_turns():
     assert len(state.history()) == 2
 
 
+def eval_bonus_action_after_attack():
+    dm, state, _ = make_dm(
+        [20, 5, 10, 4, 10, 10],
+        [
+            tool_calls([("attack", {"target_id": "skel1"}), ("offhand_attack", {"target_id": "skel2"})]),
+            narration("Two blades fly."),
+        ],
+    )
+    result = dm.take_turn("I attack with both weapons")
+    assert state.monster("skel1")["hp"] == 3
+    assert state.monster("skel2")["hp"] == 4
+    actions = [e.get("action") for e in result["events"]]
+    assert "attack" in actions and "offhand_attack" in actions, actions
+
+
+def eval_bonus_action_rejected_without_attack():
+    dm, state, _ = make_dm(
+        [],
+        [tool_call("offhand_attack", {"target_id": "skel1"}), narration("Nothing happens.")],
+    )
+    result = dm.take_turn("I swing my off-hand")
+    offhand = result["events"][0]
+    assert offhand["refused"] is True
+    assert "requires an attack" in offhand["reason"]
+    assert state.monster("skel1")["hp"] == 10
+
+
+def eval_advantage_and_disadvantage():
+    def prone(state):
+        state.add_condition("ada", "Prone")
+
+    dm, state, _ = make_dm(
+        [15, 5, 10, 18, 4, 10, 12],
+        [tool_call("attack", {"target_id": "skel1"}), narration("You struggle while prone.")],
+        setup=prone,
+    )
+    result = dm.take_turn("I attack while prone")
+    attack = result["events"][0]
+    assert attack["advantage"] == -1 and attack["rolls"] == [15, 5], attack
+    assert attack["attack_roll"] == 5 and attack["hit"] is False
+    monster_attacks = [e for e in result["events"] if e.get("attacker") == "Skeleton"]
+    assert monster_attacks[0]["advantage"] == 1
+    assert monster_attacks[0]["attack_roll"] == 18 and monster_attacks[0]["damage"] == 5
+    assert state.character("ada")["hp"] == 15
+
+
+def eval_spell_saving_throw():
+    dm, state, _ = make_dm(
+        [10, 6, 6, 18, 3, 3, 10],
+        [tool_call("cast_spell", {"spell": "fireball"}), narration("Fireball!")],
+    )
+    result = dm.take_turn("I cast fireball")
+    spell = result["events"][0]
+    assert spell["action"] == "cast_spell"
+    first, second = spell["targets"]
+    assert first["success"] is False and first["damage"] == 12 and first["target_hp"] == 0
+    assert second["success"] is True and second["damage"] == 3 and second["target_hp"] == 7
+    assert state.monster("skel1")["alive"] is False
+    assert state.monster("skel2")["hp"] == 7
+
+
+def eval_reaction_limits_opportunity_attacks():
+    dm, state, _ = make_dm(
+        [20, 4],
+        [tool_call("move", {"room": "guard-post"}), narration("You dash away.")],
+    )
+    result = dm.take_turn("I move to the guard post")
+    move = result["events"][0]
+    attacks = move["opportunity_attacks"]
+    assert len(attacks) == 1 and attacks[0]["damage"] == 5, attacks
+    ada = state.character("ada")
+    assert ada["room"] == "guard-post" and ada["hp"] == 15
+    assert state.combat()["economy"]["reaction"] is False
+    assert state.combat()["economy"]["movement"] == 0
+
+
+def eval_stunned_skips_turn():
+    def stunned_and_hidden(state):
+        state.add_condition("ada", "Stunned")
+        combat = state.combat()
+        combat["hidden"] = True
+        state.set_combat(combat)
+
+    dm, state, _ = make_dm(
+        [],
+        [tool_call("wait"), narration("You are stunned and lose the turn.")],
+        setup=stunned_and_hidden,
+    )
+    result = dm.take_turn("I try to act")
+    assert {"event": "stunned_skip", "character": "ada"} in result["events"]
+    assert state.character("ada")["conditions"] == []
+    combat = state.combat()
+    assert combat["order"][combat["turn_index"]] == "ada"
+    assert combat["economy"]["action"] is True
+    assert combat["hidden"] is False
+
+
+def eval_hidden_blocks_monsters():
+    def hidden(state):
+        combat = state.combat()
+        combat["hidden"] = True
+        state.set_combat(combat)
+
+    dm, state, _ = make_dm(
+        [],
+        [tool_call("wait"), narration("You wait unseen.")],
+        setup=hidden,
+    )
+    result = dm.take_turn("I wait")
+    holds = [e for e in result["events"] if e.get("event") == "hold"]
+    assert len(holds) >= 2 and all(h.get("reason") == "hidden" for h in holds)
+    assert not [e for e in result["events"] if e.get("attacker")]
+    assert state.combat()["hidden"] is False
+
+
 SCENARIOS = [
     eval_attack_hit_exact_damage,
     eval_attack_miss_no_damage,
@@ -148,6 +280,13 @@ SCENARIOS = [
     eval_unknown_room_refused,
     eval_death_is_final,
     eval_inventory_persists_across_turns,
+    eval_bonus_action_after_attack,
+    eval_bonus_action_rejected_without_attack,
+    eval_advantage_and_disadvantage,
+    eval_spell_saving_throw,
+    eval_reaction_limits_opportunity_attacks,
+    eval_stunned_skips_turn,
+    eval_hidden_blocks_monsters,
 ]
 
 

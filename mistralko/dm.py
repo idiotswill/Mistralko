@@ -2,16 +2,18 @@ import json
 
 from .tools import TOOL_SCHEMAS, execute_tool
 
-SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game.
-Interpret the player's action, use the provided tools to interact with the game state,
-and narrate what happens. Take only ONE action per turn (attack, move, flee, or use an
-item); you may read the state freely before acting. Rules and state changes happen ONLY
-through tool calls and the engine's responses - never invent state changes in your
-narration. If a tool refuses an action, explain the refusal to the player in character.
-After your action, narrate EVERY engine event in order: initiative, dice rolls, hits,
-damage, monster actions, and deaths. Keep narration vivid but concise."""
+SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game (D&D 5e compatible).
+On your turn you may take ONE action and ONE bonus action, plus movement. You may read
+the state freely at any time with get_state. Call wait when you are done acting or want
+to end your turn without acting. Rules and state changes happen ONLY through tool calls
+and engine responses - never invent state changes in your narration. If a tool refuses
+an action, explain the refusal to the player in character. Narrate EVERY engine event in
+order as tactical prose: initiative, dice rolls (note advantage/disadvantage), hits,
+damage, conditions, monster actions, and deaths. End your narration by handing the turn
+back to the player (e.g. 'What do you do?'). Keep narration vivid but concise."""
 
-ACTION_TOOLS = ("attack", "move", "flee", "use_item")
+ACTION_TOOLS = ("attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready", "use_item")
+TURN_ENDING = ACTION_TOOLS + ("offhand_attack", "wait")
 
 
 def _text(content):
@@ -88,31 +90,29 @@ class DM:
                 return _text(response["content"]), events
             messages.append(self._assistant_tool_message(response))
             for call in response["tool_calls"]:
-                if acted and call["name"] in ACTION_TOOLS:
+                name = call["name"]
+                if name in ACTION_TOOLS and acted:
                     result = {"refused": True, "reason": "one action per turn"}
                 else:
                     try:
                         result = execute_tool(
-                            self.rules, self.state, self.actor_id, call["name"], call["args"]
+                            self.rules, self.state, self.actor_id, name, call["args"]
                         )
                     except Exception as e:
                         result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
-                follow_up = []
-                if result.get("action") in ACTION_TOOLS and not result.get("refused"):
+                if result.get("action") in TURN_ENDING and not result.get("refused"):
                     acted = True
-                    end_event = self.rules.check_end(self.state)
-                    if end_event:
-                        follow_up = [end_event]
-                    else:
-                        follow_up = self.rules.advance_to_player_turn(self.state)
-                    events.extend(follow_up)
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
-                    "content": json.dumps({"result": result, "events": follow_up}),
+                    "content": json.dumps({"result": result}),
                 })
             if acted:
+                end_event = self.rules.check_end(self.state)
+                follow_up = [end_event] if end_event else self.rules.advance_to_player_turn(self.state)
+                events.extend(follow_up)
+                messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(follow_up)})
                 break
         response = self.llm.complete(messages)
         return _text(response["content"]), events

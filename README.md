@@ -9,8 +9,12 @@ calls rules tools, and narrates the outcome. Pure Python 3.12 stdlib — no depe
 ## Architecture
 
 - `mistralko/state.py` — SQLite-backed game state: characters, monsters, combat, turns
-- `mistralko/rules.py` — deterministic rules engine: initiative rolls and turn order,
-  dice, attacks, damage, movement, opportunity attacks, items, victory/defeat
+- `mistralko/rules.py` — deterministic rules engine: initiative and turn order,
+  action economy (action / bonus action / reaction / movement), advantage and
+  disadvantage, saving throws, conditions (prone, poisoned, stunned), dice, attacks,
+  damage, movement, opportunity attacks, items, victory/defeat
+- `mistralko/srd_data.py` + `srd/` — D&D 5e SRD rules data (conditions, combat actions,
+  mechanics) imported as JSON; see `srd/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)
 - `mistralko/tools.py` — tool schemas exposed to the LLM + dispatch
 - `mistralko/llm.py` — Mistral API client (45s timeout, one retry) + `ScriptedLLM` for tests
 - `mistralko/dm.py` — DM turn loop: interpret → tools → engine → narrate.
@@ -49,7 +53,15 @@ The eval suite covers: exact damage on hit, no damage on miss, flee provoking
 opportunity attacks, unknown-room refusal, death being final, and inventory
 persistence across turns.
 
-## M1 scope
+## M2 scope
 
-In: one combat encounter, text input/output, SQLite persistence, failure handling.
-Out: voice, multiple players, long-term campaign memory, full D&D 5e rules.
+In: action economy, full combat action list (attack, offhand attack, cast a spell
+(fireball subset), dash, disengage, dodge, help, hide, ready, use an object), movement,
+advantage/disadvantage, saving throws, conditions, reaction-limited opportunity attacks,
+initiative with individual monster turns (including pursuit), tactical narration with
+agency hand-back. Pure Python 3.12 stdlib — no dependencies.
+
+Out: voice, multiple players, long-term campaign memory, full D&D 5e rules and spell list.
+
+**Save migration:** M2 changes the combat schema. Delete `mistralko.db` before starting
+the server to begin a fresh encounter with the new rules.

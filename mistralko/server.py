@@ -57,7 +57,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         if self.path in ("/", "/index.html"):
-            with open(os.path.join(WEB_DIR, "index.html")) as f:
+            with open(os.path.join(WEB_DIR, "index.html"), encoding="utf-8") as f:
                 self._html(200, f.read())
         elif self.path == "/state":
             self._json(200, self.dm.state.snapshot())

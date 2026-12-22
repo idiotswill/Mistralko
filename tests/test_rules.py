@@ -126,6 +126,24 @@ class TurnLoopTest(unittest.TestCase):
         self.assertNotIn("refused", result["events"][0])
         self.assertEqual(state.monster("skel1")["hp"], 3)
 
+    def test_malformed_tool_args_do_not_fail_turn(self):
+        dm, state, _ = make_dm(
+            [],
+            [
+                {"content": None, "tool_calls": [{"id": "1", "name": "attack", "args": ["skel1"]}]},
+                narration("That did not work."),
+            ],
+        )
+        result = dm.take_turn("I attack")
+        self.assertTrue(result["events"][0]["refused"])
+        self.assertIn("engine error", result["events"][0]["reason"])
+        self.assertEqual(result["narration"], "That did not work.")
+
+    def test_list_content_narration_is_stringified(self):
+        dm, state, _ = make_dm([], [{"content": [{"text": "Hi"}], "tool_calls": []}])
+        result = dm.take_turn("hello")
+        self.assertIsInstance(result["narration"], str)
+
     def test_stale_running_turn_released_on_init(self):
         dm, state, _ = make_dm([], [])
         turn_id = state.start_turn("stuck turn")

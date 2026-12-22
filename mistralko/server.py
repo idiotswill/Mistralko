@@ -41,8 +41,11 @@ class Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length", 0))
         body = json.loads(self.rfile.read(length) or b"{}")
         if self.path == "/turn":
+            player_input = body.get("input", "")
+            if not isinstance(player_input, str):
+                player_input = json.dumps(player_input)
             try:
-                self._json(200, self.dm.take_turn(body.get("input", "")))
+                self._json(200, self.dm.take_turn(player_input))
             except TurnFailed as e:
                 self._json(502, {"error": e.error, "turn_id": e.turn_id, "retry": True})
         else:

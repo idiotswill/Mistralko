@@ -12,6 +12,14 @@ Keep narration vivid but concise."""
 ACTION_TOOLS = ("attack", "move", "flee", "use_item")
 
 
+def _text(content):
+    if content is None:
+        return ""
+    if isinstance(content, str):
+        return content
+    return json.dumps(content)
+
+
 class TurnFailed(Exception):
     def __init__(self, turn_id, error):
         super().__init__(error)
@@ -57,12 +65,15 @@ class DM:
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
-                return response["content"], events
+                return _text(response["content"]), events
             messages.append(self._assistant_tool_message(response))
             for call in response["tool_calls"]:
-                result = execute_tool(
-                    self.rules, self.state, self.actor_id, call["name"], call["args"]
-                )
+                try:
+                    result = execute_tool(
+                        self.rules, self.state, self.actor_id, call["name"], call["args"]
+                    )
+                except Exception as e:
+                    result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
                 follow_up = []
                 if result.get("action") in ACTION_TOOLS and not result.get("refused"):
@@ -74,7 +85,7 @@ class DM:
                     "content": json.dumps({"result": result, "events": follow_up}),
                 })
         response = self.llm.complete(messages)
-        return response["content"], events
+        return _text(response["content"]), events
 
     def _assistant_tool_message(self, response):
         return {

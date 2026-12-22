@@ -365,45 +365,83 @@ class Rules:
             state.set_combat(combat)
         return {"action": "use_item", "item": item, "hp": new_hp}
 
+    WANDERERS = [
+        {"name": "Wolf", "hp": 7, "ac": 12},
+        {"name": "Bandit", "hp": 9, "ac": 13},
+        {"name": "Giant Rat", "hp": 4, "ac": 11},
+    ]
+
+    def _spawn_wanderer(self, state, room, pc_id):
+        idx = self.rng.randint(1, len(self.WANDERERS)) - 1
+        template = self.WANDERERS[idx]
+        new_id = f"wand{len(state.monsters()) + 1}"
+        state.spawn_monster(new_id, template["name"], template["hp"], template["ac"], room)
+        event = {"event": "encounter", "monster": template["name"], "room": room, "id": new_id}
+        combat = state.combat()
+        if not combat or not combat["active"]:
+            self.start_combat(state, pc_id)
+            combat = state.combat()
+            combat["started"] = True
+            combat["turn_index"] = combat["order"].index(pc_id)
+            state.set_combat(combat)
+            event["combat_started"] = True
+        return event
+
     def move(self, state, actor_id, room, action="move"):
         actor = state.character(actor_id)
         if not actor or not actor["alive"]:
             return refuse("character is not alive")
-        if room not in state.rooms():
+        graph = state.room_graph()
+        if room not in graph:
             return refuse(f"unknown room: {room}")
-        if room == actor["room"]:
+        current = actor["room"]
+        if room == current:
             return refuse(f"already in {room}")
+        if room not in graph.get(current, []):
+            return refuse(f"no path from {current} to {room}")
         combat = state.combat()
-        opportunity_attacks = []
-        if combat and combat["active"]:
+        had_combat = bool(combat and combat["active"])
+        if had_combat:
             if self.current_actor(state) != actor_id:
                 return refuse("not your turn")
             if combat["economy"]["movement"] <= 0:
                 return refuse("no movement left this turn")
             combat["economy"]["movement"] -= 1
-            if "Prone" in actor["conditions"]:
-                state.remove_condition(actor_id, "Prone")
-            if combat.get("hidden"):
-                combat["hidden"] = False
-            if not combat.get("disengaged"):
-                for monster in state.monsters():
-                    if monster["alive"] and monster["room"] == actor["room"]:
-                        if combat["economy"]["reaction"]:
-                            result = self.resolve_attack(monster["name"], actor, 1, 6, 1)
-                            if result["hit"]:
-                                result["pc_hp"] = self._damage_character(state, actor_id, result["damage"])
-                                if result.get("critical"):
-                                    state.add_condition(actor_id, "Prone")
-                                    result["condition"] = "Prone"
-                            opportunity_attacks.append(result)
-                            combat["economy"]["reaction"] = False
-                        else:
-                            opportunity_attacks.append({"event": "no_reaction", "monster": monster["id"]})
-                        break
+        if "Prone" in actor["conditions"]:
+            state.remove_condition(actor_id, "Prone")
+        if had_combat and combat.get("hidden"):
+            combat["hidden"] = False
+        opportunity_attacks = []
+        if had_combat and not combat.get("disengaged"):
+            for monster in state.monsters():
+                if monster["alive"] and monster["room"] == current:
+                    if combat["economy"]["reaction"]:
+                        result = self.resolve_attack(monster["name"], actor, 1, 6, 1)
+                        if result["hit"]:
+                            result["pc_hp"] = self._damage_character(state, actor_id, result["damage"])
+                            if result.get("critical"):
+                                state.add_condition(actor_id, "Prone")
+                                result["condition"] = "Prone"
+                        opportunity_attacks.append(result)
+                        combat["economy"]["reaction"] = False
+                    else:
+                        opportunity_attacks.append({"event": "no_reaction", "monster": monster["id"]})
+                    break
         state.update_character(actor_id, room=room)
-        if combat and combat["active"]:
+        state.advance_time(5)
+        travel_events = []
+        known = state.known_rooms()
+        if room not in known:
+            known.append(room)
+            state.set_known_rooms(known)
+            gold = self.rng.randint(5, 15)
+            state.add_gold(actor_id, gold)
+            travel_events.append({"event": "discovery", "room": room, "gold": gold})
+        if self.rng.randint(1, 20) <= 4:
+            travel_events.append(self._spawn_wanderer(state, room, actor_id))
+        if had_combat:
             state.set_combat(combat)
-        return {"action": action, "room": room, "opportunity_attacks": opportunity_attacks}
+        return {"action": action, "room": room, "opportunity_attacks": opportunity_attacks, "events": travel_events}
 
     def flee(self, state, actor_id):
         combat = state.combat()

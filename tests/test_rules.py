@@ -19,20 +19,21 @@ class RulesTest(unittest.TestCase):
         self.assertEqual(result["reason"], "no action left this turn")
 
     def test_movement_is_limited(self):
-        self.rules.rng = FixedRng([10])
+        self.rules.rng = FixedRng([10, 15])
         self.rules.move(self.state, "ada", "guard-post")
         result = self.rules.move(self.state, "ada", "broken-gate")
         self.assertTrue(result["refused"])
         self.assertEqual(result["reason"], "no movement left this turn")
 
     def test_dash_grants_extra_movement(self):
-        self.rules.rng = FixedRng([10])
+        self.rules.rng = FixedRng([10, 15])
         self.rules.dash(self.state, "ada")
         result = self.rules.move(self.state, "ada", "guard-post")
         self.assertNotIn("refused", result)
         self.assertEqual(self.state.combat()["economy"]["movement"], 1)
 
     def test_disengage_prevents_opportunity_attacks(self):
+        self.rules.rng = FixedRng([15])
         self.rules.disengage(self.state, "ada")
         result = self.rules.move(self.state, "ada", "guard-post")
         self.assertEqual(result["opportunity_attacks"], [])

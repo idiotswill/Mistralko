@@ -12,7 +12,7 @@ class GameState:
             CREATE TABLE IF NOT EXISTS characters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
                 ac INTEGER, room TEXT, inventory TEXT, alive INTEGER,
-                conditions TEXT DEFAULT '[]'
+                conditions TEXT DEFAULT '[]', gold INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS monsters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
@@ -30,7 +30,42 @@ class GameState:
             cols = [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]
             if "conditions" not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN conditions TEXT DEFAULT '[]'")
+        cols = [r["name"] for r in self.db.execute("PRAGMA table_info(characters)")]
+        if "gold" not in cols:
+            self.db.execute("ALTER TABLE characters ADD COLUMN gold INTEGER DEFAULT 0")
         self.db.commit()
+
+    def setup_map(self, graph, known_rooms, safe_room, time_minutes=540):
+        self._set_meta("room_graph", json.dumps(graph))
+        self._set_meta("known_rooms", json.dumps(known_rooms))
+        self._set_meta("safe_room", safe_room)
+        self._set_meta("time", time_minutes)
+
+    def room_graph(self):
+        raw = self._get_meta("room_graph")
+        if raw:
+            return json.loads(raw)
+        rooms = json.loads(self._get_meta("rooms") or "[]")
+        return {room: [r for r in rooms if r != room] for room in rooms}
+
+    def known_rooms(self):
+        raw = self._get_meta("known_rooms")
+        if raw:
+            return json.loads(raw)
+        return json.loads(self._get_meta("rooms") or "[]")
+
+    def set_known_rooms(self, known):
+        self._set_meta("known_rooms", json.dumps(known))
+
+    def time_minutes(self):
+        raw = self._get_meta("time")
+        return int(raw) if raw else 540
+
+    def advance_time(self, minutes):
+        self._set_meta("time", self.time_minutes() + minutes)
+
+    def add_gold(self, id, amount):
+        self._update("characters", id, {"gold": self.character(id)["gold"] + amount})
 
     def set_rooms(self, rooms, safe_room):
         self._set_meta("rooms", json.dumps(rooms))
@@ -94,8 +129,8 @@ class GameState:
         return {
             "id": row["id"], "name": row["name"], "hp": row["hp"],
             "max_hp": row["max_hp"], "ac": row["ac"], "room": row["room"],
-            "inventory": json.loads(row["inventory"]), "alive": bool(row["alive"]),
-            "conditions": json.loads(row["conditions"] or "[]"),
+            "inventory": json.loads(row["inventory"] or "[]"), "alive": bool(row["alive"]),
+            "conditions": json.loads(row["conditions"] or "[]"), "gold": row["gold"] or 0,
         }
 
     def _monster(self, row):
@@ -155,8 +190,10 @@ class GameState:
 
     def snapshot(self):
         return {
-            "rooms": self.rooms(),
+            "room_graph": self.room_graph(),
+            "known_rooms": self.known_rooms(),
             "safe_room": self.safe_room(),
+            "time": self.time_minutes(),
             "characters": self.characters(),
             "monsters": self.monsters(),
             "combat": self.combat(),

@@ -90,7 +90,7 @@ def eval_attack_miss_no_damage():
 
 def eval_flee_provokes_opportunity_attacks():
     dm, state, _ = make_dm(
-        [20, 4],
+        [20, 4, 15],
         [tool_call("flee"), narration("You flee!")],
     )
     result = dm.take_turn("I flee to the broken gate")
@@ -221,7 +221,7 @@ def eval_spell_saving_throw():
 
 def eval_reaction_limits_opportunity_attacks():
     dm, state, _ = make_dm(
-        [20, 4],
+        [20, 4, 15],
         [tool_call("move", {"room": "guard-post"}), narration("You dash away.")],
     )
     result = dm.take_turn("I move to the guard post")
@@ -289,6 +289,112 @@ def eval_attack_starts_combat():
     assert state.monster("skel1")["hp"] == 3
 
 
+def eval_move_requires_connection():
+    def custom(state):
+        state.setup_map(
+            {"gate-hall": ["guard-post"], "guard-post": ["gate-hall"], "dry-well": []},
+            ["gate-hall", "guard-post"], "broken-gate",
+        )
+        state.set_combat(None)
+        state.update_monster("skel1", alive=False)
+        state.update_monster("skel2", alive=False)
+
+    dm, state, _ = make_dm(
+        [],
+        [tool_call("move", {"room": "dry-well"}), narration()],
+        setup=custom,
+    )
+    result = dm.take_turn("I walk to the dry well")
+    move = result["events"][0]
+    assert move["refused"] is True and "no path" in move["reason"], move
+    assert state.character("ada")["room"] == "gate-hall"
+
+
+def eval_travel_time_passes():
+    def custom(state):
+        state.setup_map(
+            {"gate-hall": ["guard-post"], "guard-post": ["gate-hall"]},
+            ["gate-hall", "guard-post"], "broken-gate",
+        )
+        state.set_combat(None)
+        state.update_monster("skel1", alive=False)
+        state.update_monster("skel2", alive=False)
+
+    dm, state, _ = make_dm(
+        [15],
+        [tool_call("move", {"room": "guard-post"}), narration()],
+        setup=custom,
+    )
+    before = state.time_minutes()
+    result = dm.take_turn("I travel to the guard post")
+    assert state.time_minutes() == before + 5
+    assert state.character("ada")["room"] == "guard-post"
+    travel = result["events"][0].get("events", [])
+    assert not [e for e in travel if e.get("event") == "encounter"]
+
+
+def eval_random_encounter_ambush():
+    def custom(state):
+        state.setup_map(
+            {"gate-hall": ["guard-post"], "guard-post": ["gate-hall"]},
+            ["gate-hall", "guard-post"], "broken-gate",
+        )
+        state.set_combat(None)
+        state.update_monster("skel1", alive=False)
+        state.update_monster("skel2", alive=False)
+
+    dm, state, _ = make_dm(
+        [1, 1, 18, 10],
+        [tool_call("move", {"room": "guard-post"}), narration()],
+        setup=custom,
+    )
+    before = len(state.monsters())
+    result = dm.take_turn("I travel")
+    travel = result["events"][0].get("events", [])
+    assert any(e.get("event") == "encounter" for e in travel), travel
+    assert state.combat()["active"] is True
+    assert len(state.monsters()) == before + 1
+    assert state.time_minutes() == 545
+
+
+def eval_discovery_finds_room_and_gold():
+    def custom(state):
+        state.setup_map(
+            {"gate-hall": ["guard-post"], "guard-post": ["gate-hall", "dry-well"], "dry-well": ["guard-post"]},
+            ["gate-hall", "guard-post"], "broken-gate",
+        )
+        state.update_character("ada", room="guard-post")
+        state.set_combat(None)
+        state.update_monster("skel1", alive=False)
+        state.update_monster("skel2", alive=False)
+
+    dm, state, _ = make_dm(
+        [12, 15],
+        [tool_call("move", {"room": "dry-well"}), narration()],
+        setup=custom,
+    )
+    result = dm.take_turn("I explore the dry well")
+    travel = result["events"][0].get("events", [])
+    disc = [e for e in travel if e.get("event") == "discovery"]
+    assert len(disc) == 1 and disc[0]["gold"] == 12, travel
+    assert "dry-well" in state.known_rooms()
+    assert state.character("ada")["gold"] == 12
+    assert state.character("ada")["room"] == "dry-well"
+
+
+def eval_encounter_during_active_combat():
+    dm, state, _ = make_dm(
+        [10, 1, 2],
+        [tool_call("move", {"room": "guard-post"}), narration()],
+    )
+    before = len(state.monsters())
+    result = dm.take_turn("I move while fighting")
+    travel = result["events"][0].get("events", [])
+    assert any(e.get("event") == "encounter" for e in travel), travel
+    assert len(state.monsters()) == before + 1
+    assert state.combat()["active"] is True
+
+
 SCENARIOS = [
     eval_attack_hit_exact_damage,
     eval_attack_miss_no_damage,
@@ -304,6 +410,11 @@ SCENARIOS = [
     eval_stunned_skips_turn,
     eval_hidden_blocks_monsters,
     eval_attack_starts_combat,
+    eval_move_requires_connection,
+    eval_travel_time_passes,
+    eval_random_encounter_ambush,
+    eval_discovery_finds_room_and_gold,
+    eval_encounter_during_active_combat,
 ]
 
 

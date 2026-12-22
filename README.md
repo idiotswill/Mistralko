@@ -72,7 +72,14 @@ In: action economy, full combat action list (attack, offhand attack, cast a spel
 (fireball subset), dash, disengage, dodge, help, hide, ready, use an object), movement,
 advantage/disadvantage, saving throws, conditions, reaction-limited opportunity attacks,
 initiative with individual monster turns (including pursuit), tactical narration with
-agency hand-back. Pure Python 3.12 stdlib — no dependencies.
+agency hand-back.
+
+## M3 scope
+
+In: connected map of locations with real exits, travel time (5 min per room move),
+random encounters on the road (20% ambush chance spawning wolves/bandits/giant rats,
+starting combat if needed), discovery of undiscovered rooms with gold loot (5–15 coins),
+gold on characters, time and gold in the web UI. Pure Python 3.12 stdlib — no dependencies.
 
 Out: voice, multiple players, long-term campaign memory, full D&D 5e rules and spell list.
 

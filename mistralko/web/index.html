@@ -83,12 +83,18 @@ function hpBar(hp, max) {
   return `<div class="hpbar${low}"><div style="width:${pct}%"></div></div>`;
 }
 
+function formatTime(mins) {
+  const h = Math.floor(mins / 60) % 24;
+  const m = mins % 60;
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
 function renderState(s) {
   const el = document.getElementById('state');
   if (!s) { el.innerHTML = '<p class="muted">No game.</p>'; return; }
-  let html = '';
+  let html = `<div class="card">🕒 ${formatTime(s.time || 540)} · 🗺️ ${(s.known_rooms || []).length} known places</div>`;
   for (const c of s.characters) {
-    html += `<div class="card"><b>${c.name}</b> ${c.alive ? '' : '(dead)'}<br>HP ${c.hp}/${c.max_hp} · AC ${c.ac} · ${c.room}`;
+    html += `<div class="card"><b>${c.name}</b> ${c.alive ? '' : '(dead)'}<br>HP ${c.hp}/${c.max_hp} · AC ${c.ac} · ${c.room} · ${c.gold ?? 0} gold`;
     html += hpBar(c.hp, c.max_hp);
     if (c.inventory && c.inventory.length) html += `<div>Items: ${c.inventory.join(', ')}</div>`;
     if (c.conditions && c.conditions.length) html += `<div>${c.conditions.map(x => `<span class="tag cond">${x}</span>`).join('')}</div>`;

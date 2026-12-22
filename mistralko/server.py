@@ -24,7 +24,16 @@ def _api_key():
 
 
 def setup_encounter(state, rules):
-    state.set_rooms(["gate-hall", "guard-post", "broken-gate", "dry-well"], "broken-gate")
+    state.setup_map(
+        {
+            "gate-hall": ["guard-post", "broken-gate"],
+            "guard-post": ["gate-hall", "dry-well"],
+            "broken-gate": ["gate-hall", "dry-well"],
+            "dry-well": ["guard-post", "broken-gate"],
+        },
+        ["gate-hall", "guard-post", "broken-gate"],
+        "broken-gate",
+    )
     state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
     state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
     state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")

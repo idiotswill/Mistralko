@@ -26,16 +26,18 @@ State changes happen ONLY through rules-engine tool calls. The LLM never mutates
 state in narration; engine refusals are fed back to the narrator so it can explain
 them instead of retconning around them.
 
-## Play in your browser
+## Play
 
-```bash
-export MISTRAL_API_KEY=...
-python3 -m mistralko.server
-```
+1. Double-click `start.bat` (or a desktop shortcut to it). It asks for your Mistral
+   API key once and saves it locally in `mistralko.key` (gitignored, never committed).
+2. Your browser opens at <http://localhost:8000> — chat-style play with a live
+   game-state panel and a **New Game** button.
 
-Open <http://localhost:8000> — chat-style play with a live game-state panel
-(HP, conditions, action economy, initiative order) and a **New Game** button.
-The JSON API (`/turn`, `/state`, `/reset`) remains available for scripting.
+## Updates
+
+Click **Update App** in the app sidebar — it downloads the latest files from this
+repository itself. Then restart Mistralko via the desktop icon and refresh the page.
+No PowerShell needed after the initial setup.
 
 ## Run (API only)
 

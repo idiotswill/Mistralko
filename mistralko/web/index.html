@@ -33,7 +33,7 @@
   .tag { display:inline-block; background:#3a3226; border-radius:4px; padding:1px 6px; margin:2px; font-size:12px; }
   .cond { background:#5a2a2a; }
   .muted { color:var(--muted); font-size:12px; }
-  #reset { width:100%; margin-top:16px; padding:8px; background:none; color:var(--muted); border:1px solid #3a3226; font-size:13px; }
+  #reset, #update { width:100%; margin-top:8px; padding:8px; background:none; color:var(--muted); border:1px solid #3a3226; font-size:13px; }
   @media (max-width:800px) { #app { flex-direction:column; } aside { width:100%; } }
 </style>
 </head>
@@ -52,6 +52,8 @@
     <h2>Game State</h2>
     <div id="state"><p class="muted">Loading…</p></div>
     <button id="reset">New Game</button>
+    <button id="update">Update App</button>
+    <p id="update-status" class="muted"></p>
   </aside>
 </div>
 <script>
@@ -184,6 +186,22 @@ document.getElementById('reset').addEventListener('click', async () => {
   const r = await fetch('/reset', {method: 'POST'});
   renderState(await r.json());
   addMessage('dm', 'A new adventure begins. What do you do?');
+});
+
+document.getElementById('update').addEventListener('click', async () => {
+  const status = document.getElementById('update-status');
+  status.textContent = 'Updating…';
+  try {
+    const r = await fetch('/update', {method: 'POST'});
+    const data = await r.json();
+    if (r.ok) {
+      status.textContent = 'Update installed! Restart Mistralko from your desktop icon, then refresh this page.';
+    } else {
+      status.textContent = data.error || 'Update failed.';
+    }
+  } catch (e) {
+    status.textContent = 'Update failed: cannot reach server.';
+  }
 });
 
 refreshState();

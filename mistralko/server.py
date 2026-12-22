@@ -6,8 +6,21 @@ from .dm import DM, TurnFailed
 from .llm import MistralLLM
 from .rules import Rules
 from .state import GameState
+from .updater import update_package
 
 WEB_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "web")
+REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+
+def _api_key():
+    key = os.environ.get("MISTRAL_API_KEY")
+    if key:
+        return key
+    key_file = os.path.join(os.getcwd(), "mistralko.key")
+    if os.path.exists(key_file):
+        with open(key_file, encoding="utf-8") as f:
+            return f.read().strip()
+    raise RuntimeError("Mistral API key not found. Set MISTRAL_API_KEY or create mistralko.key.")
 
 
 def setup_encounter(state, rules):
@@ -23,7 +36,7 @@ def create_dm(db_path="mistralko.db"):
     rules = Rules()
     if not state.characters():
         setup_encounter(state, rules)
-    llm = MistralLLM(os.environ["MISTRAL_API_KEY"])
+    llm = MistralLLM(_api_key())
     return DM(state, rules, llm)
 
 
@@ -77,6 +90,12 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(502, {"error": e.error, "turn_id": e.turn_id, "retry": True})
         elif self.path == "/reset":
             self._json(200, reset_encounter(self.dm))
+        elif self.path == "/update":
+            try:
+                count = update_package(REPO_ROOT)
+                self._json(200, {"updated": True, "files": count})
+            except Exception as e:
+                self._json(500, {"error": f"Update failed: {e}"})
         else:
             self._json(404, {"error": "not found"})
 

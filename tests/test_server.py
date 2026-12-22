@@ -66,6 +66,18 @@ class ServerTest(unittest.TestCase):
         self.assertEqual(len(self.state.history()), 0)
         self.assertEqual(len(snapshot["monsters"]), 2)
 
+    def test_api_key_from_file(self):
+        import os
+        import tempfile
+        from unittest import mock
+        from mistralko import server as srv
+
+        with tempfile.TemporaryDirectory() as d:
+            with open(os.path.join(d, "mistralko.key"), "w") as f:
+                f.write("test-key-123")
+            with mock.patch("os.getcwd", return_value=d), mock.patch.dict(os.environ, {}, clear=True):
+                self.assertEqual(srv._api_key(), "test-key-123")
+
     def test_unknown_path_404(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(f"http://127.0.0.1:{self.port}/nope")

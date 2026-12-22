@@ -1,6 +1,18 @@
 import unittest
 
-from mistralko.llm import LLMError, MistralLLM
+from mistralko.llm import LLMError, MistralLLM, _content_text
+
+
+class ContentTextTest(unittest.TestCase):
+    def test_list_chunks_joined(self):
+        chunks = [{"type": "text", "text": "Hello "}, {"type": "text", "text": "world"}]
+        self.assertEqual(_content_text(chunks), "Hello world")
+
+    def test_string_passthrough(self):
+        self.assertEqual(_content_text("hi"), "hi")
+
+    def test_none_passthrough(self):
+        self.assertIsNone(_content_text(None))
 
 
 class MistralLLMRetryTest(unittest.TestCase):

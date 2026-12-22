@@ -54,15 +54,36 @@ TOOL_SCHEMAS = [
 ]
 
 
+def _string_arg(args, name):
+    value = args.get(name)
+    if isinstance(value, list):
+        if len(value) == 1:
+            value = value[0]
+        else:
+            return None, f"{name} must be one value at a time, got {value}"
+    if not isinstance(value, str):
+        return None, f"{name} must be a string"
+    return value, None
+
+
 def execute_tool(rules, state, actor_id, name, args):
     if name == "get_state":
         return rules.get_state_tool(state)
     if name == "attack":
-        return rules.attack(state, actor_id, args.get("target_id"))
+        target_id, error = _string_arg(args, "target_id")
+        if error:
+            return {"refused": True, "reason": error}
+        return rules.attack(state, actor_id, target_id)
     if name == "move":
-        return rules.move(state, actor_id, args.get("room"))
+        room, error = _string_arg(args, "room")
+        if error:
+            return {"refused": True, "reason": error}
+        return rules.move(state, actor_id, room)
     if name == "flee":
         return rules.flee(state, actor_id)
     if name == "use_item":
-        return rules.use_item(state, actor_id, args.get("item"))
+        item, error = _string_arg(args, "item")
+        if error:
+            return {"refused": True, "reason": error}
+        return rules.use_item(state, actor_id, item)
     return {"refused": True, "reason": f"unknown tool: {name}"}

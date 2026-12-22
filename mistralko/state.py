@@ -50,10 +50,14 @@ class GameState:
         self.db.commit()
 
     def character(self, id):
+        if not isinstance(id, str):
+            return None
         row = self.db.execute("SELECT * FROM characters WHERE id=?", (id,)).fetchone()
         return self._character(row) if row else None
 
     def monster(self, id):
+        if not isinstance(id, str):
+            return None
         row = self.db.execute("SELECT * FROM monsters WHERE id=?", (id,)).fetchone()
         return self._monster(row) if row else None
 

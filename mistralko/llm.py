@@ -9,6 +9,18 @@ class LLMError(Exception):
         self.status = status
 
 
+def _content_text(content):
+    if isinstance(content, list):
+        parts = []
+        for chunk in content:
+            if isinstance(chunk, dict):
+                parts.append(str(chunk.get("text", "")))
+            else:
+                parts.append(str(chunk))
+        return "".join(parts)
+    return content
+
+
 class MistralLLM:
     def __init__(self, api_key, model="mistral-large-latest", timeout=45, max_retries=1):
         self.api_key = api_key
@@ -57,7 +69,7 @@ class MistralLLM:
             }
             for tc in message.get("tool_calls") or []
         ]
-        return {"content": message.get("content"), "tool_calls": tool_calls}
+        return {"content": _content_text(message.get("content")), "tool_calls": tool_calls}
 
 
 class ScriptedLLM:

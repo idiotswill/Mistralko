@@ -98,6 +98,34 @@ class TurnLoopTest(unittest.TestCase):
         self.assertEqual(state.monster("skel2")["hp"], 3)
         self.assertEqual(len(llm.calls), 3)
 
+    def test_list_target_id_refused_without_crash(self):
+        dm, state, _ = make_dm(
+            [],
+            [
+                tool_call("attack", {"target_id": ["skel1", "skel2"]}),
+                narration("One target at a time."),
+            ],
+        )
+        result = dm.take_turn("I attack both skeletons")
+        attack = result["events"][0]
+        self.assertTrue(attack["refused"])
+        self.assertIn("target_id", attack["reason"])
+        self.assertEqual(state.monster("skel1")["hp"], 10)
+        self.assertEqual(state.monster("skel2")["hp"], 10)
+        self.assertEqual(result["narration"], "One target at a time.")
+
+    def test_single_item_list_target_id_coerced(self):
+        dm, state, _ = make_dm(
+            [20, 5, 10, 10],
+            [
+                tool_call("attack", {"target_id": ["skel1"]}),
+                narration("Hit!"),
+            ],
+        )
+        result = dm.take_turn("I attack the skeleton")
+        self.assertNotIn("refused", result["events"][0])
+        self.assertEqual(state.monster("skel1")["hp"], 3)
+
     def test_stale_running_turn_released_on_init(self):
         dm, state, _ = make_dm([], [])
         turn_id = state.start_turn("stuck turn")

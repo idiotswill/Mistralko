@@ -177,6 +177,17 @@ class TurnLoopTest(unittest.TestCase):
         result = dm.take_turn("hello")
         self.assertEqual(result["narration"], "The DM waits for your move. What do you do?")
 
+    def test_empty_history_narration_skipped(self):
+        dm, state, _ = make_dm([], [narration("Hello")])
+        turn_id = state.start_turn("old empty turn")
+        state.complete_turn(turn_id, "")
+        dm.take_turn("hi")
+        messages = dm.llm.calls[0]["messages"]
+        assistant_contents = [m["content"] for m in messages if m["role"] == "assistant"]
+        self.assertNotIn("", assistant_contents)
+        user_contents = [m["content"] for m in messages if m["role"] == "user"]
+        self.assertNotIn("old empty turn", user_contents)
+
     def test_plain_narration_without_tools(self):
         dm, state, _ = make_dm([], [narration("You hesitate.")])
         result = dm.take_turn("I wait")

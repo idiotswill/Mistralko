@@ -77,8 +77,11 @@ class DM:
             }
         ]
         for turn in self.state.history():
+            narration = turn["narration"]
+            if not narration or not narration.strip():
+                continue
             messages.append({"role": "user", "content": turn["player_input"]})
-            messages.append({"role": "assistant", "content": turn["narration"]})
+            messages.append({"role": "assistant", "content": narration})
         events = list(initial_events)
         if events:
             messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})

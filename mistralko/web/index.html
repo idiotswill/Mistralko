@@ -123,6 +123,14 @@ function renderState(s) {
   } else {
     html += '<h2>Combat</h2><div class="card muted">No active combat</div>';
   }
+  if (s.world_memory && s.world_memory.length) {
+    html += '<h2>World Memory</h2>';
+    for (const m of s.world_memory) {
+      html += `<div class="card muted"><b>${m.subject}</b> · ${m.kind}<br>${m.fact}`;
+      if (m.disposition) html += `<br>Disposition: ${m.disposition > 0 ? '+' : ''}${m.disposition}`;
+      html += '</div>';
+    }
+  }
   el.innerHTML = html;
 }
 

@@ -425,6 +425,45 @@ def eval_spell_starts_combat():
     assert state.monster("skel2")["hp"] == 7
 
 
+def eval_attempt_outside_combat():
+    def no_combat(state):
+        state.set_combat(None)
+
+    dm, state, _ = make_dm(
+        [15],
+        [tool_call("attempt", {"description": "Pick the lock", "ability": "dexterity", "dc": 12}), narration("The lock turns.")],
+        setup=no_combat,
+    )
+    result = dm.take_turn("I pick the lock")
+    attempt = result["events"][0]
+    assert attempt["action"] == "attempt" and attempt["success"] is True, attempt
+    assert state.combat() is None
+
+
+def eval_exploration_tool_records_memory():
+    def no_combat(state):
+        state.set_combat(None)
+
+    dm, state, _ = make_dm(
+        [15],
+        [tool_call("persuade", {"description": "Convince the guard", "target": "Guard"}), narration("The guard agrees.")],
+        setup=no_combat,
+    )
+    result = dm.take_turn("I persuade the guard")
+    persuade = result["events"][0]
+    assert persuade["action"] == "persuade" and persuade["success"] is True, persuade
+    assert len(state.world_memory(subject="Guard")) == 1
+
+
+def eval_world_memory_context_is_selective():
+    state = GameState()
+    state.remember("Guard", "Guard distrusts Ada", kind="npc")
+    state.remember("Dragon", "Dragon hoards gold", kind="flag")
+    context = state.world_memory_context("What does the guard think of Ada?")
+    assert "Guard" in [record["subject"] for record in context], context
+    assert "Dragon" not in [record["subject"] for record in context], context
+
+
 SCENARIOS = [
     eval_attack_hit_exact_damage,
     eval_attack_miss_no_damage,
@@ -447,6 +486,9 @@ SCENARIOS = [
     eval_discovery_finds_room_and_gold,
     eval_encounter_during_active_combat,
     eval_spell_starts_combat,
+    eval_attempt_outside_combat,
+    eval_exploration_tool_records_memory,
+    eval_world_memory_context_is_selective,
 ]
 
 

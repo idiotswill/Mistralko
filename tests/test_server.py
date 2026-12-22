@@ -64,7 +64,9 @@ class ServerTest(unittest.TestCase):
             snapshot = json.loads(response.read())
         self.assertEqual(snapshot["characters"][0]["hp"], 20)
         self.assertEqual(len(self.state.history()), 0)
-        self.assertEqual(len(snapshot["monsters"]), 2)
+        self.assertEqual(len(snapshot["monsters"]), 0)
+        self.assertEqual(snapshot["characters"][0]["room"], "waystation")
+        self.assertEqual(snapshot["safe_room"], "waystation")
         self.assertIsNone(snapshot["combat"])
 
     def test_api_key_from_file(self):

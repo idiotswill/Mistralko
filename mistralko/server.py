@@ -26,17 +26,17 @@ def _api_key():
 def setup_encounter(state, rules):
     state.setup_map(
         {
-            "gate-hall": ["guard-post", "broken-gate"],
-            "guard-post": ["gate-hall", "dry-well"],
+            "waystation": ["gate-hall", "guard-post"],
+            "gate-hall": ["waystation", "guard-post", "broken-gate"],
+            "guard-post": ["waystation", "gate-hall", "dry-well"],
             "broken-gate": ["gate-hall", "dry-well"],
             "dry-well": ["guard-post", "broken-gate"],
         },
-        ["gate-hall", "guard-post", "broken-gate"],
-        "broken-gate",
+        ["waystation", "gate-hall", "guard-post", "broken-gate"],
+        "waystation",
     )
-    state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall", inventory=["potion"])
-    state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
-    state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
+    state.set_combat(None)
+    state.create_character("ada", "Ada", hp=20, ac=15, room="waystation", inventory=["potion"])
 
 
 def create_dm(db_path="mistralko.db"):
@@ -50,7 +50,7 @@ def create_dm(db_path="mistralko.db"):
 
 def reset_encounter(dm):
     db = dm.state.db
-    for table in ("turns", "characters", "monsters", "meta"):
+    for table in ("turns", "characters", "monsters", "world_memory", "meta"):
         db.execute(f"DELETE FROM {table}")
     db.commit()
     setup_encounter(dm.state, dm.rules)

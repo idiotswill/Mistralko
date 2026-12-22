@@ -11,6 +11,20 @@ def clamp_advantage(value):
     return max(-1, min(1, value))
 
 
+ABILITIES = (
+    "strength", "dexterity", "constitution",
+    "intelligence", "wisdom", "charisma",
+)
+
+EXPLORATION_ACTIONS = {
+    "persuade": {"ability": "charisma", "dc": 13},
+    "intimidate": {"ability": "charisma", "dc": 13},
+    "deceive": {"ability": "charisma", "dc": 13},
+    "investigate": {"ability": "intelligence", "dc": 12},
+    "perceive": {"ability": "wisdom", "dc": 12},
+}
+
+
 class Rules:
     def __init__(self, rng=None):
         self.rng = rng or random.Random()
@@ -218,7 +232,72 @@ class Rules:
         return result
 
     def get_state_tool(self, state):
-        return {"snapshot": state.snapshot()}
+        return {"snapshot": state.snapshot(include_world_memory=False)}
+
+    def attempt(self, state, actor_id, description, ability="dexterity", dc=12,
+                advantage=0, auto_success=False):
+        if not isinstance(description, str) or not description.strip():
+            return refuse("description must be a non-empty string")
+        if not isinstance(ability, str) or ability.lower() not in ABILITIES:
+            return refuse(f"ability must be one of: {', '.join(ABILITIES)}")
+        if isinstance(dc, bool) or not isinstance(dc, int) or not 1 <= dc <= 30:
+            return refuse("dc must be an integer from 1 to 30")
+        if isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1):
+            return refuse("advantage must be -1, 0, or 1")
+        if not isinstance(auto_success, bool):
+            return refuse("auto_success must be a boolean")
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        ability = ability.lower()
+        combat = state.combat()
+        in_combat = bool(combat and combat.get("active"))
+        if in_combat:
+            if self.current_actor(state) != actor_id:
+                return refuse("not your turn")
+            error = self._consume_action(combat, "attempt")
+            if error:
+                return error
+        if auto_success:
+            roll, rolls, total, success = None, [], None, True
+        else:
+            roll, rolls = self.roll_d20(advantage)
+            total = roll
+            success = roll == 20 or (roll != 1 and total >= dc)
+        if in_combat:
+            state.set_combat(combat)
+        return {
+            "action": "attempt", "description": description.strip(),
+            "ability": ability, "dc": dc, "advantage": advantage,
+            "roll": roll, "rolls": rolls, "total": total,
+            "success": success, "auto_success": auto_success,
+        }
+
+    def exploration_action(self, state, actor_id, name, description, target=None):
+        config = EXPLORATION_ACTIONS.get(name)
+        if not config:
+            return refuse(f"unknown exploration action: {name}")
+        if target is not None and (not isinstance(target, str) or not target.strip()):
+            return refuse("target must be a non-empty string")
+        result = self.attempt(
+            state, actor_id, description, ability=config["ability"], dc=config["dc"]
+        )
+        if result.get("refused"):
+            return result
+        result["action"] = name
+        result["target"] = target.strip() if target else None
+        if target and result["success"] and name in ("persuade", "intimidate", "deceive"):
+            target = target.strip()
+            if name == "deceive":
+                record = state.remember(target, f"Ada deceived {target}.", kind="flag")
+            else:
+                disposition = 1 if name == "persuade" else -1
+                verb = "persuaded" if name == "persuade" else "intimidated"
+                record = state.remember(
+                    target, f"Ada {verb} {target}.", kind="npc", disposition=disposition
+                )
+            result["memory"] = record
+        return result
 
     def attack(self, state, actor_id, target_id):
         combat = state.combat()

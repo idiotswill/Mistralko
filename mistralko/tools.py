@@ -1,4 +1,5 @@
 from . import srd_data
+from .rules import EXPLORATION_ACTIONS
 
 
 def _action_description(name, fallback):
@@ -11,8 +12,26 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "get_state",
-            "description": "Read the full game state: characters, monsters, combat, conditions, action economy. Free to use.",
+            "description": "Read the game state: characters, monsters, combat, conditions, action economy. Use recall for world memory. Free to use.",
             "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "attempt",
+            "description": "Resolve any described action with an ability check. Outside combat this is free-form exploration; in combat it uses your action. Choose an appropriate ability and DC, or use auto_success for a trivial action. Do not use this for attacks or spells.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "description": {"type": "string"},
+                    "ability": {"type": "string", "enum": ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]},
+                    "dc": {"type": "integer", "minimum": 1, "maximum": 30},
+                    "advantage": {"type": "integer", "enum": [-1, 0, 1]},
+                    "auto_success": {"type": "boolean"},
+                },
+                "required": ["description"],
+            },
         },
     },
     {
@@ -138,6 +157,92 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "persuade",
+            "description": "Attempt a Charisma (DC 13) persuasion check. Optionally name an NPC to remember the outcome.",
+            "parameters": {
+                "type": "object",
+                "properties": {"description": {"type": "string"}, "target": {"type": "string"}},
+                "required": ["description"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "intimidate",
+            "description": "Attempt a Charisma (DC 13) intimidation check. Optionally name an NPC to remember the outcome.",
+            "parameters": {
+                "type": "object",
+                "properties": {"description": {"type": "string"}, "target": {"type": "string"}},
+                "required": ["description"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "deceive",
+            "description": "Attempt a Charisma (DC 13) deception check. Optionally name an NPC or world flag to remember the outcome.",
+            "parameters": {
+                "type": "object",
+                "properties": {"description": {"type": "string"}, "target": {"type": "string"}},
+                "required": ["description"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "investigate",
+            "description": "Attempt an Intelligence (DC 12) investigation check to examine a person, place, or clue.",
+            "parameters": {
+                "type": "object",
+                "properties": {"description": {"type": "string"}, "target": {"type": "string"}},
+                "required": ["description"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "perceive",
+            "description": "Attempt a Wisdom (DC 12) perception check to notice something in the environment.",
+            "parameters": {
+                "type": "object",
+                "properties": {"description": {"type": "string"}, "target": {"type": "string"}},
+                "required": ["description"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "remember",
+            "description": "Record a durable NPC disposition, quest, or world flag after a meaningful event. Use kind npc, quest, flag, or fact.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "subject": {"type": "string"}, "fact": {"type": "string"},
+                    "kind": {"type": "string"}, "disposition": {"type": "integer"},
+                },
+                "required": ["subject", "fact"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "recall",
+            "description": "Retrieve relevant world-memory records by NPC/subject or a search query. Free to use.",
+            "parameters": {
+                "type": "object",
+                "properties": {"subject": {"type": "string"}, "query": {"type": "string"}},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "wait",
             "description": "End your turn without taking an action. Monsters then take their turns.",
             "parameters": {"type": "object", "properties": {}},
@@ -158,9 +263,66 @@ def _string_arg(args, name):
     return value, None
 
 
+def _optional_string_arg(args, name, default=None):
+    if name not in args or args[name] is None:
+        return default, None
+    return _string_arg(args, name)
+
+
 def execute_tool(rules, state, actor_id, name, args):
+    if not isinstance(args, dict):
+        return {"refused": True, "reason": "engine error: tool arguments must be an object"}
     if name == "get_state":
         return rules.get_state_tool(state)
+    if name == "attempt":
+        description, error = _string_arg(args, "description")
+        if error:
+            return {"refused": True, "reason": error}
+        ability, error = _optional_string_arg(args, "ability", "dexterity")
+        if error:
+            return {"refused": True, "reason": error}
+        return rules.attempt(
+            state, actor_id, description, ability=ability,
+            dc=args.get("dc", 12), advantage=args.get("advantage", 0),
+            auto_success=args.get("auto_success", False),
+        )
+    if name in EXPLORATION_ACTIONS:
+        description, error = _string_arg(args, "description")
+        if error:
+            return {"refused": True, "reason": error}
+        target, error = _optional_string_arg(args, "target")
+        if error:
+            return {"refused": True, "reason": error}
+        return rules.exploration_action(state, actor_id, name, description, target)
+    if name == "remember":
+        subject, error = _string_arg(args, "subject")
+        if error:
+            return {"refused": True, "reason": error}
+        fact, error = _string_arg(args, "fact")
+        if error:
+            return {"refused": True, "reason": error}
+        kind, error = _optional_string_arg(args, "kind", "fact")
+        if error:
+            return {"refused": True, "reason": error}
+        try:
+            record = state.remember(
+                subject, fact, kind=kind, disposition=args.get("disposition", 0)
+            )
+        except (TypeError, ValueError) as e:
+            return {"refused": True, "reason": str(e)}
+        return {"action": "remember", "record": record}
+    if name == "recall":
+        subject, error = _optional_string_arg(args, "subject")
+        if error:
+            return {"refused": True, "reason": error}
+        query, error = _optional_string_arg(args, "query")
+        if error:
+            return {"refused": True, "reason": error}
+        try:
+            records = state.world_memory(subject=subject, query=query, limit=20)
+        except (TypeError, ValueError) as e:
+            return {"refused": True, "reason": str(e)}
+        return {"action": "recall", "records": records}
     if name == "wait":
         return {"action": "wait"}
     if name == "attack":

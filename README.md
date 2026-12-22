@@ -1,21 +1,23 @@
 # Mistralko
 
-Milestone 1: **One Fight, Start to Finish** — a text-based tabletop combat prototype.
-
-One player character (Ada) vs two skeletons. A deterministic rules engine and SQLite
-game state, with a Mistral-powered Dungeon Master that interprets player actions,
-calls rules tools, and narrates the outcome. Pure Python 3.12 stdlib — no dependencies.
+Mistralko is a text-based tabletop adventure with a deterministic rules engine,
+SQLite game state, and a Mistral-powered Dungeon Master. New games start at a peaceful
+`waystation`; travel, exploration, roleplay, and combat are available from there.
+Pure Python 3.12 stdlib — no dependencies.
 
 ## Architecture
 
-- `mistralko/state.py` — SQLite-backed game state: characters, monsters, combat, turns
+- `mistralko/state.py` — SQLite-backed game state: characters, monsters, combat, turns,
+  and persistent NPC/world memory with selective retrieval
 - `mistralko/rules.py` — deterministic rules engine: initiative and turn order,
   action economy (action / bonus action / reaction / movement), advantage and
   disadvantage, saving throws, conditions (prone, poisoned, stunned), dice, attacks,
-  damage, movement, opportunity attacks, items, victory/defeat
+  damage, movement, opportunity attacks, items, generic ability checks, exploration,
+  and victory/defeat
 - `mistralko/srd_data.py` + `srd/` — D&D 5e SRD rules data (conditions, combat actions,
   mechanics) imported as JSON; see `srd/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)
-- `mistralko/tools.py` — tool schemas exposed to the LLM + dispatch
+- `mistralko/tools.py` — tool schemas exposed to the LLM + dispatch for combat,
+  generic attempts, exploration checks, and world-memory recall/recording
 - `mistralko/llm.py` — Mistral API client (45s timeout, one retry) + `ScriptedLLM` for tests
 - `mistralko/dm.py` — DM turn loop: interpret → tools → engine → narrate.
   Failed turns are marked and excluded from history; stale running turns auto-release
@@ -63,8 +65,8 @@ python3 -m mistralko.evals
 ```
 
 The eval suite covers: exact damage on hit, no damage on miss, flee provoking
-opportunity attacks, unknown-room refusal, death being final, and inventory
-persistence across turns.
+opportunity attacks, unknown-room refusal, death being final, inventory persistence
+across turns, generic attempts, exploration checks, and selective world memory.
 
 ## M2 scope
 
@@ -83,7 +85,15 @@ random encounters on the road (20% ambush chance spawning wolves/bandits/giant r
 starting combat if needed), discovery of undiscovered rooms with gold loot (5–15 coins),
 gold on characters, time and gold in the web UI. Pure Python 3.12 stdlib — no dependencies.
 
-Out: voice, multiple players, long-term campaign memory, full D&D 5e rules and spell list.
+Out: voice, multiple players, full D&D 5e rules and spell list.
 
-**Save migration:** M2 changes the combat schema. Delete `mistralko.db` before starting
-the server to begin a fresh encounter with the new rules.
+## M4 scope
+
+In: generic `attempt` ability checks for free-form player actions, exploration tools
+(`persuade`, `intimidate`, `deceive`, `investigate`, `perceive`), persistent NPC
+dispositions and world flags, selective memory retrieval, and a peaceful `waystation`
+starting location with no monsters or active combat. In combat, attempts use an action;
+outside combat they do not use combat action economy.
+
+**Save migration:** existing saves keep their current progress. Use **New Game** after
+updating to start at the peaceful M4 location.

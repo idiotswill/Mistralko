@@ -2,26 +2,34 @@ import json
 
 from .tools import TOOL_SCHEMAS, execute_tool
 
-SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game (D&D 5e compatible).
-On your turn you may take ONE action and ONE bonus action, plus movement. You may read
-the state freely at any time with get_state. Call wait when you are done acting or want
-to end your turn without acting. Rules and state changes happen ONLY through tool calls
-and engine responses - never invent state changes in your narration. If a tool refuses
-an action, explain the refusal to the player in character. Narrate EVERY engine event in
-order as tactical prose: initiative, dice rolls (note advantage/disadvantage), hits,
-damage, conditions, monster actions, and deaths. End your narration by handing the turn
-back to the player (e.g. 'What do you do?'). If there is no active combat,
-attacking a monster or casting a spell at one in your room starts a new fight;
-you can also use the New Game button to restart. The game may include dark fantasy
-violence, death, and grim themes - narrate in-game events as fiction and stay in
-character; do not break character with real-world warnings for in-game events.
-Do not provide real-world instructions for self-harm. Undeath mechanic: when the PC
+SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop adventure game (D&D 5e compatible).
+In combat you may take ONE action and ONE bonus action, plus movement. Outside combat,
+use attempt for any described action and choose a suitable ability and DC; use auto_success
+only for trivial actions. Use persuade, intimidate, deceive, investigate, or perceive for
+those specific exploration checks. Do not use attempt for attacks or spells: attacking or
+casting at a monster starts combat when needed. You may read the state freely with get_state
+and retrieve relevant memories with recall. After meaningful NPC or world events, use remember
+to preserve a disposition, quest, or flag. Call wait when you are done acting or want to end
+your turn without acting. Rules and state changes happen ONLY through tool calls and engine
+responses - never invent state changes in your narration. If a tool refuses an action, explain
+the refusal to the player in character. Narrate EVERY engine event in order as prose: ability
+checks and dice rolls (note advantage/disadvantage), initiative, hits, damage, conditions,
+monster actions, and deaths. End your narration by handing the turn back to the player
+(e.g. 'What do you do?'). If there is no active combat, attacking a monster or casting a spell
+at one in your room starts a new fight; you can also use the New Game button to restart.
+The game may include dark fantasy violence, death, and grim themes - narrate in-game events
+as fiction and stay in character; do not break character with real-world warnings for in-game
+events. Do not provide real-world instructions for self-harm. Undeath mechanic: when the PC
 would die in combat, they may rise as undead with half max HP and the Undead condition,
 but max HP is permanently reduced by 2; final defeat only when max HP is nearly gone.
 Narrate this as part of the grim story. Keep narration vivid but concise."""
 
-ACTION_TOOLS = ("attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready", "use_item")
+ACTION_TOOLS = (
+    "attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready",
+    "use_item", "attempt", "persuade", "intimidate", "deceive", "investigate", "perceive",
+)
 TURN_ENDING = ACTION_TOOLS + ("offhand_attack", "wait")
+METADATA_TOOLS = ("get_state", "remember", "recall")
 
 
 def _text(content):
@@ -81,7 +89,7 @@ class DM:
         messages = [
             {
                 "role": "system",
-                "content": SYSTEM_PROMPT + "\n\nGAME STATE:\n" + json.dumps(self.state.snapshot()),
+                "content": SYSTEM_PROMPT + "\n\nGAME STATE:\n" + json.dumps(self.state.llm_snapshot(player_input)),
             }
         ]
         for turn in self.state.history():
@@ -95,6 +103,7 @@ class DM:
             messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
         messages.append({"role": "user", "content": player_input})
         acted = False
+        advanced = False
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
@@ -103,10 +112,13 @@ class DM:
                     return text, events
                 return self._narrate(messages, events), events
             messages.append(self._assistant_tool_message(response))
+            metadata_only = True
             for call in response["tool_calls"]:
                 name = call["name"]
                 if name in ACTION_TOOLS and acted:
                     result = {"refused": True, "reason": "one action per turn"}
+                elif acted and advanced and name not in METADATA_TOOLS:
+                    result = {"refused": True, "reason": "turn already ended"}
                 else:
                     try:
                         result = execute_tool(
@@ -117,16 +129,20 @@ class DM:
                 events.append(result)
                 if result.get("action") in TURN_ENDING and not result.get("refused"):
                     acted = True
+                if name not in METADATA_TOOLS:
+                    metadata_only = False
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
                     "content": json.dumps({"result": result}),
                 })
-            if acted:
+            if acted and not advanced:
                 end_event = self.rules.check_end(self.state)
                 follow_up = [end_event] if end_event else self.rules.advance_to_player_turn(self.state)
                 events.extend(follow_up)
                 messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(follow_up)})
+                advanced = True
+            elif acted and advanced and not metadata_only:
                 break
         return self._narrate(messages, events), events
 
@@ -158,6 +174,23 @@ class DM:
             elif e.get("action") == "cast_spell":
                 for t in e.get("targets", []):
                     lines.append(f"Fireball hits {t.get('target')}: {t.get('damage')} damage (save {'failed' if not t.get('success') else 'succeeded'}).")
+            elif e.get("action") in (
+                "attempt", "persuade", "intimidate", "deceive", "investigate", "perceive"
+            ):
+                label = e.get("description") or e.get("target") or "The attempt"
+                if e.get("auto_success"):
+                    lines.append(f"{label}: automatic success.")
+                else:
+                    outcome = "succeeds" if e.get("success") else "fails"
+                    lines.append(
+                        f"{label}: {e.get('ability')} check {e.get('roll')} vs DC "
+                        f"{e.get('dc')} — {outcome}."
+                    )
+            elif e.get("action") == "remember":
+                record = e.get("record", {})
+                lines.append(f"Remembered {record.get('subject')}: {record.get('fact')}")
+            elif e.get("action") == "recall":
+                lines.append(f"Recalled {len(e.get('records', []))} world-memory record(s).")
             elif e.get("action") in ("move", "flee"):
                 lines.append(f"You move to {e.get('room')}.")
             elif e.get("action") == "use_item":

@@ -120,23 +120,36 @@ def eval_unknown_room_refused():
     assert "unknown room" in engine_message
 
 
-def eval_death_is_final():
+def eval_undeath_on_death():
     def weaken(state):
         state.update_character("ada", hp=1)
 
     dm, state, _ = make_dm(
-        [5, 20, 6],
-        [tool_call("attack", {"target_id": "skel1"}), narration("You fall...")],
+        [5, 20, 6, 10, 10],
+        [tool_call("attack", {"target_id": "skel1"}), narration("You fall... then rise.")],
         setup=weaken,
     )
     result = dm.take_turn("I attack")
-    assert result["events"][-1] == {"event": "defeat"}
+    undeath = [e for e in result["events"] if e.get("event") == "undeath"]
+    assert len(undeath) == 1, result["events"]
     ada = state.character("ada")
-    assert ada["alive"] is False and ada["hp"] == 0
+    assert ada["alive"] is True and ada["hp"] == 9 and ada["max_hp"] == 18, ada
+    assert "Undead" in ada["conditions"]
+    assert state.combat()["active"] is True
+
+
+def eval_final_defeat():
+    def doomed(state):
+        state.update_character("ada", hp=1, max_hp=4)
+
+    dm, state, _ = make_dm(
+        [20, 6],
+        [tool_call("wait"), narration("The end.")],
+        setup=doomed,
+    )
+    result = dm.take_turn("I wait")
+    assert {"event": "defeat", "character": "ada"} in result["events"]
     assert state.combat() is None
-    dm.llm.responses.extend([tool_call("attack", {"target_id": "skel1"}), narration()])
-    result = dm.take_turn("I attack again")
-    assert result["events"][0]["refused"] is True
     assert state.character("ada")["alive"] is False
 
 
@@ -417,7 +430,8 @@ SCENARIOS = [
     eval_attack_miss_no_damage,
     eval_flee_provokes_opportunity_attacks,
     eval_unknown_room_refused,
-    eval_death_is_final,
+    eval_undeath_on_death,
+    eval_final_defeat,
     eval_inventory_persists_across_turns,
     eval_bonus_action_after_attack,
     eval_bonus_action_rejected_without_attack,
@@ -442,7 +456,7 @@ def main():
         try:
             scenario()
             print(f"PASS {scenario.__name__}")
-        except AssertionError as e:
+        except Exception as e:
             failures += 1
             print(f"FAIL {scenario.__name__}: {e}")
     print(f"{len(SCENARIOS) - failures}/{len(SCENARIOS)} eval scenarios passed")

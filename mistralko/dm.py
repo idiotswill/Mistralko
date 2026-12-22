@@ -15,7 +15,10 @@ attacking a monster or casting a spell at one in your room starts a new fight;
 you can also use the New Game button to restart. The game may include dark fantasy
 violence, death, and grim themes - narrate in-game events as fiction and stay in
 character; do not break character with real-world warnings for in-game events.
-Do not provide real-world instructions for self-harm. Keep narration vivid but concise."""
+Do not provide real-world instructions for self-harm. Undeath mechanic: when the PC
+would die in combat, they may rise as undead with half max HP and the Undead condition,
+but max HP is permanently reduced by 2; final defeat only when max HP is nearly gone.
+Narrate this as part of the grim story. Keep narration vivid but concise."""
 
 ACTION_TOOLS = ("attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready", "use_item")
 TURN_ENDING = ACTION_TOOLS + ("offhand_attack", "wait")
@@ -163,6 +166,8 @@ class DM:
                 lines.append("The last enemy falls. Victory!")
             elif e.get("event") == "defeat":
                 lines.append("You drop to 0 hit points. Defeat.")
+            elif e.get("event") == "undeath":
+                lines.append(f"Death claims {e.get('character')} - but undeath rises: back at {e.get('hp')}/{e.get('max_hp')} HP, max HP scarred.")
             elif e.get("event") == "chase":
                 lines.append(f"A monster closes in on you.")
             elif e.get("attacker"):

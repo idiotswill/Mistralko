@@ -72,7 +72,9 @@ In: action economy, full combat action list (attack, offhand attack, cast a spel
 (fireball subset), dash, disengage, dodge, help, hide, ready, use an object), movement,
 advantage/disadvantage, saving throws, conditions, reaction-limited opportunity attacks,
 initiative with individual monster turns (including pursuit), tactical narration with
-agency hand-back.
+agency hand-back. **Undeath mechanic:** when the PC would die, they rise with half
+max HP and the Undead condition, but max HP is permanently reduced by 2; final defeat
+only when max HP is nearly gone.
 
 ## M3 scope
 

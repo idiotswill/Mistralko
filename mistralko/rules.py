@@ -74,11 +74,20 @@ class Rules:
         if not any(m["alive"] for m in state.monsters()):
             state.set_combat(None)
             return {"event": "victory"}
+        return self._pc_defeat_or_undeath(state, combat)
+
+    def _pc_defeat_or_undeath(self, state, combat):
         pc = state.character(combat["pc_id"])
-        if not pc or not pc["alive"]:
-            state.set_combat(None)
-            return {"event": "defeat"}
-        return None
+        if pc and pc["alive"]:
+            return None
+        if pc and pc["max_hp"] > 4:
+            new_max = pc["max_hp"] - 2
+            new_hp = max(1, new_max // 2)
+            state.update_character(pc["id"], alive=True, hp=new_hp, max_hp=new_max)
+            state.add_condition(pc["id"], "Undead")
+            return {"event": "undeath", "character": pc["id"], "hp": new_hp, "max_hp": new_max}
+        state.set_combat(None)
+        return {"event": "defeat", "character": combat["pc_id"]}
 
     def _reset_pc_turn(self, combat):
         combat["economy"] = self._fresh_economy()
@@ -112,9 +121,11 @@ class Rules:
                 if monster is not None and monster["alive"]:
                     pc = state.character(combat["pc_id"])
                     if not pc or not pc["alive"]:
-                        state.set_combat(None)
-                        events.append({"event": "defeat"})
-                        return events
+                        death = self._pc_defeat_or_undeath(state, combat)
+                        events.append(death)
+                        if death["event"] == "defeat":
+                            return events
+                        pc = state.character(combat["pc_id"])
                     if monster["room"] != pc["room"]:
                         state.update_monster(actor_id, room=pc["room"])
                         events.append({"event": "chase", "monster": actor_id, "room": pc["room"]})
@@ -129,18 +140,22 @@ class Rules:
                                     events.append(end)
                                     return events
                         monster = state.monster(actor_id)
+                        monster = state.monster(actor_id)
                     if not state.character(combat["pc_id"])["alive"]:
-                        state.set_combat(None)
-                        events.append({"event": "defeat"})
-                        return events
+                        death = self._pc_defeat_or_undeath(state, combat)
+                        events.append(death)
+                        if death["event"] == "defeat":
+                            return events
+                        pc = state.character(combat["pc_id"])
                     if combat.get("hidden"):
                         events.append({"event": "hold", "monster": actor_id, "reason": "hidden"})
                     elif monster["alive"] and monster["room"] == pc["room"]:
                         events.append(self._monster_attack(state, monster, combat))
                         if not state.character(combat["pc_id"])["alive"]:
-                            state.set_combat(None)
-                            events.append({"event": "defeat"})
-                            return events
+                            death = self._pc_defeat_or_undeath(state, combat)
+                            events.append(death)
+                            if death["event"] == "defeat":
+                                return events
                     else:
                         events.append({"event": "hold", "monster": actor_id})
             combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
@@ -435,6 +450,11 @@ class Rules:
                     else:
                         opportunity_attacks.append({"event": "no_reaction", "monster": monster["id"]})
                     break
+        if had_combat and not state.character(actor_id)["alive"]:
+            death = self._pc_defeat_or_undeath(state, combat)
+            opportunity_attacks.append(death)
+            if death["event"] == "defeat":
+                return {"action": action, "room": current, "opportunity_attacks": opportunity_attacks}
         state.update_character(actor_id, room=room)
         state.advance_time(5)
         travel_events = []

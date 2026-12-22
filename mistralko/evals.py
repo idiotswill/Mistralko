@@ -52,8 +52,9 @@ def eval_attack_hit_exact_damage():
     assert state.monster("skel1")["hp"] == 3, state.monster("skel1")
     assert state.monster("skel2")["hp"] == 10
     assert state.combat()["round"] == 2
-    engine_message = llm.calls[1]["messages"][-1]["content"]
-    assert "ENGINE RESULT" in engine_message and '"damage": 7' in engine_message
+    engine_message = llm.calls[1]["messages"][-1]
+    assert engine_message["role"] == "tool"
+    assert '"damage": 7' in engine_message["content"]
 
 
 def eval_attack_miss_no_damage():
@@ -94,8 +95,9 @@ def eval_unknown_room_refused():
     assert state.character("ada")["room"] == "gate-hall"
     assert state.combat()["round"] == 1
     assert len(result["events"]) == 1
-    engine_message = llm.calls[1]["messages"][-1]["content"]
-    assert "unknown room" in engine_message
+    engine_message = llm.calls[1]["messages"][-1]
+    assert engine_message["role"] == "tool"
+    assert "unknown room" in engine_message["content"]
 
 
 def eval_death_is_final():

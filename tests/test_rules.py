@@ -83,6 +83,21 @@ class TurnLoopTest(unittest.TestCase):
         self.assertEqual(len(history), 1)
         self.assertEqual(history[0]["player_input"], "I attack")
 
+    def test_multiple_tool_steps_then_narration(self):
+        dm, state, llm = make_dm(
+            [20, 5, 10, 10, 20, 5, 10, 10],
+            [
+                tool_call("attack", {"target_id": "skel1"}),
+                tool_call("attack", {"target_id": "skel2"}),
+                narration("Both skeletons are down."),
+            ],
+        )
+        result = dm.take_turn("I attack both skeletons")
+        self.assertEqual(result["narration"], "Both skeletons are down.")
+        self.assertEqual(state.monster("skel1")["hp"], 3)
+        self.assertEqual(state.monster("skel2")["hp"], 3)
+        self.assertEqual(len(llm.calls), 3)
+
     def test_stale_running_turn_released_on_init(self):
         dm, state, _ = make_dm([], [])
         turn_id = state.start_turn("stuck turn")

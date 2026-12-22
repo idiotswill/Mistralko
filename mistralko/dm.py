@@ -1,6 +1,5 @@
 import json
 
-from .llm import LLMError
 from .tools import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop combat game.
@@ -55,16 +54,41 @@ class DM:
             messages.append({"role": "assistant", "content": turn["narration"]})
         messages.append({"role": "user", "content": player_input})
         events = []
-        for _ in range(2):
+        for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
                 return response["content"], events
+            messages.append(self._assistant_tool_message(response))
             for call in response["tool_calls"]:
                 result = execute_tool(
                     self.rules, self.state, self.actor_id, call["name"], call["args"]
                 )
                 events.append(result)
+                follow_up = []
                 if result.get("action") in ACTION_TOOLS and not result.get("refused"):
-                    events.extend(self.rules.monster_turn(self.state, self.actor_id))
-            messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
-        raise LLMError("model did not produce narration")
+                    follow_up = self.rules.monster_turn(self.state, self.actor_id)
+                    events.extend(follow_up)
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": call["id"],
+                    "content": json.dumps({"result": result, "events": follow_up}),
+                })
+        response = self.llm.complete(messages)
+        return response["content"], events
+
+    def _assistant_tool_message(self, response):
+        return {
+            "role": "assistant",
+            "content": response["content"],
+            "tool_calls": [
+                {
+                    "id": call["id"],
+                    "type": "function",
+                    "function": {
+                        "name": call["name"],
+                        "arguments": json.dumps(call["args"]),
+                    },
+                }
+                for call in response["tool_calls"]
+            ],
+        }

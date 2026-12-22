@@ -87,7 +87,10 @@ class DM:
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
-                return _text(response["content"]), events
+                text = _text(response["content"])
+                if text.strip():
+                    return text, events
+                return self._narrate(messages, events), events
             messages.append(self._assistant_tool_message(response))
             for call in response["tool_calls"]:
                 name = call["name"]
@@ -114,8 +117,46 @@ class DM:
                 events.extend(follow_up)
                 messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(follow_up)})
                 break
-        response = self.llm.complete(messages)
-        return _text(response["content"]), events
+        return self._narrate(messages, events), events
+
+    def _narrate(self, messages, events):
+        for _ in range(3):
+            response = self.llm.complete(messages)
+            text = _text(response["content"])
+            if text.strip():
+                return text
+            messages = messages + [{
+                "role": "user",
+                "content": "Narrate what happens in character now. Describe the dice results and every engine event.",
+            }]
+        return self._fallback_narration(events)
+
+    def _fallback_narration(self, events):
+        lines = []
+        for e in events:
+            if e.get("refused"):
+                lines.append(e.get("reason", "That did not work."))
+            elif e.get("action") in ("attack", "offhand_attack", "readied_attack"):
+                if e.get("hit"):
+                    lines.append(f"{e.get('attacker')} hits {e.get('target')} for {e.get('damage')} damage.")
+                else:
+                    lines.append(f"{e.get('attacker')} misses {e.get('target')} (rolled {e.get('attack_roll')}).")
+            elif e.get("action") == "cast_spell":
+                for t in e.get("targets", []):
+                    lines.append(f"Fireball hits {t.get('target')}: {t.get('damage')} damage (save {'failed' if not t.get('success') else 'succeeded'}).")
+            elif e.get("action") in ("move", "flee"):
+                lines.append(f"You move to {e.get('room')}.")
+            elif e.get("action") == "use_item":
+                lines.append(f"You use your {e.get('item')} and recover to {e.get('hp')} hp.")
+            elif e.get("event") == "victory":
+                lines.append("The last enemy falls. Victory!")
+            elif e.get("event") == "defeat":
+                lines.append("You drop to 0 hit points. Defeat.")
+            elif e.get("event") == "chase":
+                lines.append(f"A monster closes in on you.")
+            elif e.get("attacker"):
+                lines.append(f"{e.get('attacker')} attacks you: {'hit for ' + str(e.get('damage')) if e.get('hit') else 'miss'}.")
+        return " ".join(lines) or "The DM waits for your move. What do you do?"
 
     def _assistant_tool_message(self, response):
         return {

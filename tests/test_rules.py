@@ -149,6 +149,34 @@ class FixedRngTest(unittest.TestCase):
 
 
 class TurnLoopTest(unittest.TestCase):
+    def test_empty_content_retries_then_narrates(self):
+        dm, state, _ = make_dm(
+            [],
+            [{"content": "", "tool_calls": []}, narration("Real narration")],
+        )
+        result = dm.take_turn("hello")
+        self.assertEqual(result["narration"], "Real narration")
+
+    def test_empty_narration_after_action_retries(self):
+        dm, state, _ = make_dm(
+            [5, 10, 10],
+            [
+                tool_call("attack", {"target_id": "skel1"}),
+                {"content": "", "tool_calls": []},
+                narration("Recovered narration"),
+            ],
+        )
+        result = dm.take_turn("I attack")
+        self.assertEqual(result["narration"], "Recovered narration")
+
+    def test_fallback_narration_when_model_silent(self):
+        dm, state, _ = make_dm(
+            [],
+            [{"content": "", "tool_calls": []}] * 4,
+        )
+        result = dm.take_turn("hello")
+        self.assertEqual(result["narration"], "The DM waits for your move. What do you do?")
+
     def test_plain_narration_without_tools(self):
         dm, state, _ = make_dm([], [narration("You hesitate.")])
         result = dm.take_turn("I wait")

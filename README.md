@@ -14,7 +14,8 @@ Pure Python 3.12 stdlib — no dependencies.
   disadvantage, saving throws, conditions (prone, poisoned, stunned), attacks,
   damage, movement, opportunity attacks, items, generic ability checks, exploration,
   and victory/defeat
-- `mistralko/dice.py` — chat parsing and validation for player-supplied PC dice
+- `mistralko/dice.py` — compatibility exports for chat dice parsing (implemented in
+  `rules.py` so older updaters do not need a separate new-file download)
 - `mistralko/srd_data.py` + `srd/` — legacy SRD 5.1 reference data plus the namespaced
   SRD 5.2.1 compatibility fallback; `srd_2024/` contains the versioned 2024 data pack.
   See `srd/ATTRIBUTION.md` and `srd_2024/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)

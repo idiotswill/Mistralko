@@ -1,4 +1,5 @@
 import unittest
+from pathlib import Path
 
 from mistralko.dice import parse_dice_text
 from mistralko.evals import FixedRng, fresh_combat, make_dm, narration, tool_call
@@ -164,6 +165,14 @@ class PlayerDiceTest(unittest.TestCase):
         self.assertEqual(result[0]["event"], "death_save")
         self.assertTrue(result[0]["success"])
         self.assertEqual(state.character("ada")["death_successes"], 1)
+
+
+class UpdateBootstrapTest(unittest.TestCase):
+    def test_runtime_modules_do_not_require_a_separate_dice_download(self):
+        root = Path(__file__).resolve().parents[1]
+        for filename in ("rules.py", "dm.py"):
+            source = (root / "mistralko" / filename).read_text(encoding="utf-8")
+            self.assertNotIn("from .dice", source)
 
 
 if __name__ == "__main__":

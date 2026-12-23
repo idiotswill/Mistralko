@@ -1,7 +1,7 @@
 import json
 import re
 
-from .dice import DiceError, DiceRequired, parse_dice_text
+from .rules import DiceError, DiceRequired, parse_dice_text
 from .tools import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop adventure game (D&D 5e compatible).

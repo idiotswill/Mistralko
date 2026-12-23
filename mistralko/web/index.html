@@ -101,6 +101,7 @@ function renderState(s) {
     html += hpBar(c.hp, c.max_hp);
     if (c.inventory && c.inventory.length) html += `<div>Items: ${c.inventory.join(', ')}</div>`;
     if (c.conditions && c.conditions.length) html += `<div>${c.conditions.map(x => `<span class="tag cond">${x}</span>`).join('')}</div>`;
+    if (c.alive && c.hp === 0) html += `<div>Death saves: ${c.death_successes || 0} successes · ${c.death_failures || 0} failures${c.stable ? ' · Stable' : ''}</div>`;
     html += '</div>';
   }
   html += '<h2>Monsters</h2>';

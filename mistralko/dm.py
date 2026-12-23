@@ -3,10 +3,10 @@ import json
 from .tools import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop adventure game (D&D 5e compatible).
-In combat you may take ONE action and ONE bonus action, plus movement. Outside combat,
+In combat you may take ONE action and ONE bonus action, plus movement. Only the wait tool ends your turn and advances monsters; attacks, spells, movement, and bonus actions do not automatically end the turn. Outside combat,
 use attempt for any described action and choose a suitable ability and DC; use auto_success
 only for trivial actions. Use persuade, intimidate, deceive, investigate, or perceive for
-those specific exploration checks. Do not use attempt for attacks or spells: attacking or
+those specific exploration checks. Use stand to right yourself from Prone. Do not use attempt for attacks or spells: attacking or
 casting at a monster starts combat when needed. You may read the state freely with get_state
 and retrieve relevant memories with recall. After meaningful NPC or world events, use remember
 to preserve a disposition, quest, or flag. Call wait when you are done acting or want to end
@@ -15,7 +15,9 @@ get_state or wait for questions or no mechanical action. attempt only rolls a ch
 not move, pay, rest, or change inventory. Narrate only from engine results and the CURRENT
 STATE after tool calls; never claim a location, gold, item, HP, time, or combat change unless
 the engine state shows it. Rules and state changes happen ONLY through tool calls and engine
-responses - never invent state changes in your narration. If a tool refuses an action, explain
+responses - never invent state changes in your narration. Never describe monster turns or round
+advancement unless the engine emitted those events; after an ordinary action, hand the turn back
+to the player unless wait was used. If a tool refuses an action, explain
 the refusal to the player in character. Narrate EVERY engine event in order as prose: ability
 checks and dice rolls (note advantage/disadvantage), initiative, hits, damage, conditions,
 monster actions, and deaths. End your narration by handing the turn back to the player
@@ -23,16 +25,15 @@ monster actions, and deaths. End your narration by handing the turn back to the 
 at one in your room starts a new fight; you can also use the New Game button to restart.
 The game may include dark fantasy violence, death, and grim themes - narrate in-game events
 as fiction and stay in character; do not break character with real-world warnings for in-game
-events. Do not provide real-world instructions for self-harm. Undeath mechanic: when the PC
-would die in combat, they may rise as undead with half max HP and the Undead condition,
-but max HP is permanently reduced by 2; final defeat only when max HP is nearly gone.
-Narrate this as part of the grim story. Keep narration vivid but concise."""
+events. Do not provide real-world instructions for self-harm. At 0 HP a character is unconscious
+and makes death saving throws at the start of their turn; never automatically turn a PC undead.
+Keep narration vivid but concise."""
 
 ACTION_TOOLS = (
     "attack", "cast_spell", "dash", "disengage", "dodge", "help", "hide", "ready",
     "use_item", "attempt", "persuade", "intimidate", "deceive", "investigate", "perceive",
 )
-TURN_ENDING = ACTION_TOOLS + ("offhand_attack", "wait")
+TURN_ENDING = ("wait",)
 METADATA_TOOLS = ("get_state", "remember", "recall")
 
 
@@ -107,7 +108,7 @@ class DM:
             messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
             messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
         messages.append({"role": "user", "content": player_input})
-        acted = False
+        action_used = False
         advanced = False
         tool_called = False
         narration_retries = 0
@@ -134,10 +135,10 @@ class DM:
             metadata_only = True
             for call in response["tool_calls"]:
                 name = call["name"]
-                if name in ACTION_TOOLS and acted:
-                    result = {"refused": True, "reason": "one action per turn"}
-                elif acted and advanced and name not in METADATA_TOOLS:
+                if advanced and name not in METADATA_TOOLS:
                     result = {"refused": True, "reason": "turn already ended"}
+                elif name in ACTION_TOOLS and action_used:
+                    result = {"refused": True, "reason": "one action per turn"}
                 else:
                     try:
                         result = execute_tool(
@@ -146,10 +147,25 @@ class DM:
                     except Exception as e:
                         result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
-                if result.get("action") in TURN_ENDING and not result.get("refused"):
-                    acted = True
-                if name not in METADATA_TOOLS:
-                    metadata_only = False
+                if not result.get("refused"):
+                    if name in ACTION_TOOLS:
+                        action_used = True
+                    if name not in METADATA_TOOLS:
+                        metadata_only = False
+                    if name not in METADATA_TOOLS:
+                        end_event = self.rules.check_end(self.state)
+                        if name == "wait":
+                            if end_event:
+                                events.append(end_event)
+                            else:
+                                events.extend(self.rules.advance_to_player_turn(self.state))
+                            advanced = True
+                        elif end_event:
+                            events.append(end_event)
+                            advanced = True
+                        if end_event or name == "wait":
+                            messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
+                            messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
@@ -158,14 +174,7 @@ class DM:
                         "state": self.state.snapshot(include_world_memory=False),
                     }),
                 })
-            if acted and not advanced:
-                end_event = self.rules.check_end(self.state)
-                follow_up = [end_event] if end_event else self.rules.advance_to_player_turn(self.state)
-                events.extend(follow_up)
-                messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(follow_up)})
-                messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
-                advanced = True
-            elif acted and advanced and not metadata_only:
+            if advanced and not metadata_only:
                 break
         if not tool_called:
             return self._fallback_narration(events), events
@@ -220,12 +229,24 @@ class DM:
                 lines.append(f"You move to {e.get('room')}.")
             elif e.get("action") == "use_item":
                 lines.append(f"You use your {e.get('item')} and recover to {e.get('hp')} hp.")
+            elif e.get("action") == "stand":
+                lines.append("You right yourself and end the Prone condition.")
             elif e.get("event") == "victory":
                 lines.append("The last enemy falls. Victory!")
+            elif e.get("event") == "death_save":
+                if e.get("result") == "regain_1_hp":
+                    lines.append("Death save: natural 20 — you regain 1 HP.")
+                else:
+                    lines.append(
+                        f"Death save: rolled {e.get('roll')} — {'success' if e.get('success') else 'failure'} "
+                        f"({e.get('successes', 0)} successes, {e.get('failures', 0)} failures)."
+                    )
+            elif e.get("event") == "stable":
+                lines.append("You are stable but unconscious.")
+            elif e.get("event") == "unconscious":
+                lines.append("You fall unconscious at 0 HP.")
             elif e.get("event") == "defeat":
-                lines.append("You drop to 0 hit points. Defeat.")
-            elif e.get("event") == "undeath":
-                lines.append(f"Death claims {e.get('character')} - but undeath rises: back at {e.get('hp')}/{e.get('max_hp')} HP, max HP scarred.")
+                lines.append("You are dead. Defeat.")
             elif e.get("event") == "chase":
                 lines.append(f"A monster closes in on you.")
             elif e.get("attacker"):

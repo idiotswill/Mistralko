@@ -63,7 +63,7 @@ def make_dm(rng_values, responses, setup=None):
 
 def eval_attack_hit_exact_damage():
     dm, state, llm = make_dm(
-        [20, 5, 10, 10],
+        [20, 5],
         [tool_call("attack", {"target_id": "skel1"}), narration("You crit the skeleton!")],
     )
     result = dm.take_turn("I attack the skeleton")
@@ -71,7 +71,9 @@ def eval_attack_hit_exact_damage():
     assert attack["hit"] is True and attack["damage"] == 7, attack
     assert state.monster("skel1")["hp"] == 3, state.monster("skel1")
     assert state.monster("skel2")["hp"] == 10
-    assert state.combat()["round"] == 2
+    assert state.combat()["round"] == 1
+    assert state.combat()["economy"]["bonus"] is True
+    assert not [e for e in result["events"] if e.get("attacker") == "Skeleton"]
     tool_messages = [m for m in llm.calls[1]["messages"] if m.get("role") == "tool"]
     assert any('"damage": 7' in m["content"] for m in tool_messages)
 
@@ -120,21 +122,25 @@ def eval_unknown_room_refused():
     assert "unknown room" in engine_message
 
 
-def eval_undeath_on_death():
+def eval_death_save_instead_of_undeath():
     def weaken(state):
         state.update_character("ada", hp=1)
 
     dm, state, _ = make_dm(
-        [5, 20, 6, 10, 10],
-        [tool_call("attack", {"target_id": "skel1"}), narration("You fall... then rise.")],
+        [5, 20, 6, 1, 1, 10],
+        [tool_calls([
+            ("attack", {"target_id": "skel1"}), ("wait", {}),
+        ]), narration("You fall unconscious and make a death save.")],
         setup=weaken,
     )
-    result = dm.take_turn("I attack")
-    undeath = [e for e in result["events"] if e.get("event") == "undeath"]
-    assert len(undeath) == 1, result["events"]
+    result = dm.take_turn("I attack and then wait")
+    assert not [e for e in result["events"] if e.get("event") == "undeath"]
+    saves = [e for e in result["events"] if e.get("event") == "death_save"]
+    assert len(saves) == 1 and saves[0]["success"] is True, result["events"]
     ada = state.character("ada")
-    assert ada["alive"] is True and ada["hp"] == 9 and ada["max_hp"] == 18, ada
-    assert "Undead" in ada["conditions"]
+    assert ada["alive"] is True and ada["hp"] == 0 and ada["max_hp"] == 20, ada
+    assert ada["death_successes"] == 1
+    assert "Unconscious" in ada["conditions"] and "Undead" not in ada["conditions"]
     assert state.combat()["active"] is True
 
 
@@ -204,7 +210,9 @@ def eval_advantage_and_disadvantage():
 
     dm, state, _ = make_dm(
         [15, 5, 10, 18, 4, 10, 12],
-        [tool_call("attack", {"target_id": "skel1"}), narration("You struggle while prone.")],
+        [tool_calls([
+            ("attack", {"target_id": "skel1"}), ("wait", {}),
+        ]), narration("You struggle while prone.")],
         setup=prone,
     )
     result = dm.take_turn("I attack while prone")
@@ -469,7 +477,7 @@ SCENARIOS = [
     eval_attack_miss_no_damage,
     eval_flee_provokes_opportunity_attacks,
     eval_unknown_room_refused,
-    eval_undeath_on_death,
+    eval_death_save_instead_of_undeath,
     eval_final_defeat,
     eval_inventory_persists_across_turns,
     eval_bonus_action_after_attack,

@@ -148,8 +148,9 @@ class Rules:
         if error:
             return error
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         result = self._check_from_sheet(actor, request)
         return {"action": "ability_check", "actor": actor_id, **result}
 
@@ -160,8 +161,9 @@ class Rules:
         if error:
             return error
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         result = self._check_from_sheet(actor, request)
         result["total"] = 10 + result["ability_modifier"] + result["proficiency_bonus"] + bonus
         result["passive"] = True
@@ -174,8 +176,9 @@ class Rules:
         if error:
             return error
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         target = state.character(target_id) or state.monster(target_id)
         if not target:
             return refuse("unknown contestant")
@@ -209,8 +212,9 @@ class Rules:
 
     def buy_item(self, state, actor_id, item_id, quantity=1):
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
             return refuse("quantity must be a positive integer")
         item = srd2024.item(item_id)
@@ -230,8 +234,9 @@ class Rules:
 
     def sell_item(self, state, actor_id, item_id, quantity=1):
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
             return refuse("quantity must be a positive integer")
         item = srd2024.item(item_id)
@@ -250,8 +255,9 @@ class Rules:
 
     def equip_item(self, state, actor_id, item_id):
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         item = srd2024.item(item_id)
         if not item or item["id"] not in actor["inventory"]:
             return refuse("item is not in inventory")
@@ -323,20 +329,69 @@ class Rules:
         if not any(m["alive"] for m in state.monsters()):
             state.set_combat(None)
             return {"event": "victory"}
-        return self._pc_defeat_or_undeath(state, combat)
+        return self._pc_defeat(state, combat)
 
-    def _pc_defeat_or_undeath(self, state, combat):
+    def _pc_defeat(self, state, combat):
         pc = state.character(combat["pc_id"])
         if pc and pc["alive"]:
             return None
-        if pc and pc["max_hp"] > 4:
-            new_max = pc["max_hp"] - 2
-            new_hp = max(1, new_max // 2)
-            state.update_character(pc["id"], alive=True, hp=new_hp, max_hp=new_max)
-            state.add_condition(pc["id"], "Undead")
-            return {"event": "undeath", "character": pc["id"], "hp": new_hp, "max_hp": new_max}
         state.set_combat(None)
         return {"event": "defeat", "character": combat["pc_id"]}
+
+    def _death_save(self, state, combat):
+        pc = state.character(combat["pc_id"])
+        if not pc or not pc["alive"]:
+            return self._pc_defeat(state, combat)
+        if pc["hp"] > 0:
+            return None
+        if pc.get("stable"):
+            state.set_combat(None)
+            return {"event": "stable", "character": pc["id"], "hp": 0}
+        roll, rolls = self.roll_d20()
+        successes = pc["death_successes"]
+        failures = pc["death_failures"]
+        if roll == 20:
+            state.update_character(
+                pc["id"], hp=1, alive=True, stable=False,
+                death_successes=0, death_failures=0,
+            )
+            state.remove_condition(pc["id"], "Unconscious")
+            return {
+                "event": "death_save", "character": pc["id"], "roll": roll,
+                "rolls": rolls, "success": True, "result": "regain_1_hp", "hp": 1,
+            }
+        success = roll >= 10 and roll != 1
+        if roll == 1:
+            failures += 2
+        elif success:
+            successes += 1
+        else:
+            failures += 1
+        save = {
+            "event": "death_save", "character": pc["id"], "roll": roll,
+            "rolls": rolls, "success": success, "successes": successes,
+            "failures": failures, "hp": 0,
+        }
+        if failures >= 3:
+            state.update_character(
+                pc["id"], alive=False, hp=0, stable=False,
+                death_successes=successes, death_failures=failures,
+            )
+            state.set_combat(None)
+            return {"event": "defeat", "character": pc["id"], "death_save": save}
+        if successes >= 3:
+            state.update_character(
+                pc["id"], stable=True, death_successes=0, death_failures=0,
+            )
+            state.set_combat(None)
+            return {
+                "event": "stable", "character": pc["id"], "hp": 0,
+                "death_save": save,
+            }
+        state.update_character(
+            pc["id"], death_successes=successes, death_failures=failures,
+        )
+        return save
 
     def _reset_pc_turn(self, combat):
         combat["economy"] = self._fresh_economy()
@@ -351,6 +406,9 @@ class Rules:
         events = []
         if not combat or not combat["active"]:
             return events
+        if not combat.get("order"):
+            state.set_combat(None)
+            return events
         combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
         if combat["turn_index"] == 0:
             combat["round"] += 1
@@ -358,7 +416,21 @@ class Rules:
             actor_id = combat["order"][combat["turn_index"]]
             if actor_id == combat["pc_id"]:
                 pc = state.character(actor_id)
-                if pc and "Stunned" in pc["conditions"]:
+                if not pc or not pc["alive"]:
+                    death = self._pc_defeat(state, combat)
+                    if death:
+                        events.append(death)
+                    return events
+                if pc["hp"] <= 0:
+                    save = self._death_save(state, combat)
+                    if save:
+                        events.append(save)
+                    if not state.combat() or not state.combat().get("active"):
+                        return events
+                    self._reset_pc_turn(combat)
+                    state.set_combat(combat)
+                    return events
+                if "Stunned" in pc["conditions"]:
                     state.remove_condition(actor_id, "Stunned")
                     events.append({"event": "stunned_skip", "character": actor_id})
                 else:
@@ -369,12 +441,10 @@ class Rules:
                 monster = state.monster(actor_id)
                 if monster is not None and monster["alive"]:
                     pc = state.character(combat["pc_id"])
-                    if not pc or not pc["alive"]:
-                        death = self._pc_defeat_or_undeath(state, combat)
+                    death = self._pc_defeat(state, combat)
+                    if death:
                         events.append(death)
-                        if death["event"] == "defeat":
-                            return events
-                        pc = state.character(combat["pc_id"])
+                        return events
                     if monster["room"] != pc["room"]:
                         state.update_monster(actor_id, room=pc["room"])
                         events.append({"event": "chase", "monster": actor_id, "room": pc["room"]})
@@ -383,28 +453,28 @@ class Rules:
                             combat["readied"] = False
                             combat["economy"]["reaction"] = False
                             state.set_combat(combat)
-                            if not state.monster(actor_id)["alive"]:
-                                end = self.check_end(state)
-                                if end:
-                                    events.append(end)
+                            end = self.check_end(state)
+                            if end:
+                                events.append(end)
+                                if not state.combat() or not state.combat().get("active"):
                                     return events
                         monster = state.monster(actor_id)
-                        monster = state.monster(actor_id)
-                    if not state.character(combat["pc_id"])["alive"]:
-                        death = self._pc_defeat_or_undeath(state, combat)
-                        events.append(death)
-                        if death["event"] == "defeat":
-                            return events
-                        pc = state.character(combat["pc_id"])
+                    pc = state.character(combat["pc_id"])
+                    if not pc or not pc["alive"]:
+                        death = self._pc_defeat(state, combat)
+                        if death:
+                            events.append(death)
+                        return events
                     if combat.get("hidden"):
                         events.append({"event": "hold", "monster": actor_id, "reason": "hidden"})
                     elif monster["alive"] and monster["room"] == pc["room"]:
                         events.append(self._monster_attack(state, monster, combat))
-                        if not state.character(combat["pc_id"])["alive"]:
-                            death = self._pc_defeat_or_undeath(state, combat)
-                            events.append(death)
-                            if death["event"] == "defeat":
-                                return events
+                        pc = state.character(combat["pc_id"])
+                        if not pc["alive"]:
+                            death = self._pc_defeat(state, combat)
+                            if death:
+                                events.append(death)
+                            return events
                     else:
                         events.append({"event": "hold", "monster": actor_id})
             combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
@@ -419,13 +489,21 @@ class Rules:
         combat["last_action"] = name
         return None
 
+    def _character_can_act(self, actor):
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        if actor["hp"] <= 0 or "Unconscious" in actor.get("conditions", []):
+            return refuse("character is unconscious")
+        return None
+
     def _validate_actor_turn(self, state, actor_id):
         combat = state.combat()
         if not combat or not combat["active"]:
             return None, refuse("no active combat")
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return combat, refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return combat, error
         if self.current_actor(state) != actor_id:
             return combat, refuse("not your turn")
         return combat, None
@@ -499,8 +577,17 @@ class Rules:
             monster["name"], pc, 1, 6, 1, advantage=clamp_advantage(advantage)
         )
         if result["hit"]:
-            result["pc_hp"] = self._damage_character(state, pc["id"], result["damage"])
-            if result.get("critical"):
+            was_unconscious = pc["hp"] <= 0
+            result["pc_hp"] = self._damage_character(
+                state, pc["id"], result["damage"], critical=result.get("critical", False)
+            )
+            if was_unconscious:
+                updated = state.character(pc["id"])
+                result["death_failures"] = updated["death_failures"]
+                result["damage_at_zero"] = True
+            if result["pc_hp"] <= 0:
+                result["unconscious"] = state.character(pc["id"])["alive"]
+            if result.get("critical") and state.character(pc["id"])["alive"]:
                 state.add_condition(pc["id"], "Prone")
                 result["condition"] = "Prone"
         state.set_combat(combat)
@@ -519,8 +606,9 @@ class Rules:
         if error:
             return error
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         combat = state.combat()
         in_combat = bool(combat and combat.get("active"))
         if in_combat:
@@ -568,8 +656,9 @@ class Rules:
         combat = state.combat()
         actor = state.character(actor_id)
         target = state.monster(target_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         if not target or not target["alive"]:
             return refuse("target is not alive")
         if target["room"] != actor["room"]:
@@ -612,8 +701,9 @@ class Rules:
     def cast_spell(self, state, actor_id, spell):
         combat = state.combat()
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         if spell != "fireball":
             return refuse("M2 spell subset: only 'fireball' is available")
         targets = [m for m in state.monsters() if m["alive"] and m["room"] == actor["room"]]
@@ -639,6 +729,30 @@ class Rules:
             results.append({**save, "damage": damage, "target_hp": new_hp})
         state.set_combat(combat)
         return {"action": "cast_spell", "spell": "fireball", "targets": results}
+
+    def stand(self, state, actor_id):
+        actor = state.character(actor_id)
+        error = self._character_can_act(actor)
+        if error:
+            return error
+        if "Prone" not in actor["conditions"]:
+            return refuse("character is not prone")
+        if actor.get("speed", 30) <= 0:
+            return refuse("character cannot right themselves with 0 speed")
+        combat = state.combat()
+        if combat and combat.get("active"):
+            if self.current_actor(state) != actor_id:
+                return refuse("not your turn")
+            if combat["economy"]["movement"] < 0.5:
+                return refuse("no movement left to stand")
+            combat["economy"]["movement"] -= 0.5
+        state.remove_condition(actor_id, "Prone")
+        if combat and combat.get("active"):
+            state.set_combat(combat)
+        return {
+            "action": "stand", "actor": actor_id,
+            "movement": combat["economy"]["movement"] if combat and combat.get("active") else None,
+        }
 
     def dash(self, state, actor_id):
         combat, error = self._validate_actor_turn(state, actor_id)
@@ -711,8 +825,9 @@ class Rules:
 
     def use_item(self, state, actor_id, item):
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         if item not in actor["inventory"]:
             return refuse(f"no {item} in inventory")
         if item != "potion":
@@ -726,7 +841,10 @@ class Rules:
                 return error
         new_hp = min(actor["hp"] + 4, actor["max_hp"])
         remaining = [i for i in actor["inventory"] if i != item]
-        state.update_character(actor_id, hp=new_hp)
+        state.update_character(
+            actor_id, hp=new_hp, alive=True, stable=False,
+            death_successes=0, death_failures=0,
+        )
         state.set_inventory(actor_id, remaining)
         if combat and combat["active"]:
             state.set_combat(combat)
@@ -756,8 +874,9 @@ class Rules:
 
     def move(self, state, actor_id, room, action="move"):
         actor = state.character(actor_id)
-        if not actor or not actor["alive"]:
-            return refuse("character is not alive")
+        error = self._character_can_act(actor)
+        if error:
+            return error
         graph = state.room_graph()
         if room not in graph:
             return refuse(f"unknown room: {room}")
@@ -785,8 +904,15 @@ class Rules:
                     if combat["economy"]["reaction"]:
                         result = self.resolve_attack(monster["name"], actor, 1, 6, 1)
                         if result["hit"]:
-                            result["pc_hp"] = self._damage_character(state, actor_id, result["damage"])
-                            if result.get("critical"):
+                            was_unconscious = actor["hp"] <= 0
+                            result["pc_hp"] = self._damage_character(
+                                state, actor_id, result["damage"],
+                                critical=result.get("critical", False),
+                            )
+                            if was_unconscious:
+                                result["death_failures"] = state.character(actor_id)["death_failures"]
+                                result["damage_at_zero"] = True
+                            if result.get("critical") and state.character(actor_id)["alive"]:
                                 state.add_condition(actor_id, "Prone")
                                 result["condition"] = "Prone"
                         opportunity_attacks.append(result)
@@ -794,10 +920,16 @@ class Rules:
                     else:
                         opportunity_attacks.append({"event": "no_reaction", "monster": monster["id"]})
                     break
-        if had_combat and not state.character(actor_id)["alive"]:
-            death = self._pc_defeat_or_undeath(state, combat)
-            opportunity_attacks.append(death)
-            if death["event"] == "defeat":
+        if had_combat:
+            current_pc = state.character(actor_id)
+            if not current_pc["alive"]:
+                death = self._pc_defeat(state, combat)
+                if death:
+                    opportunity_attacks.append(death)
+                return {"action": action, "room": current, "opportunity_attacks": opportunity_attacks}
+            if current_pc["hp"] <= 0:
+                opportunity_attacks.append({"event": "unconscious", "character": actor_id})
+                state.set_combat(combat)
                 return {"action": action, "room": current, "opportunity_attacks": opportunity_attacks}
         state.update_character(actor_id, room=room)
         state.advance_time(5)
@@ -823,10 +955,42 @@ class Rules:
             return refuse("not your turn")
         return self.move(state, actor_id, state.safe_room(), action="flee")
 
-    def _damage_character(self, state, char_id, amount):
+    def _damage_character(self, state, char_id, amount, critical=False):
         char = state.character(char_id)
+        if not char or not char["alive"] or amount <= 0:
+            return char["hp"] if char else 0
+        if char["hp"] <= 0:
+            failures = char["death_failures"] + (2 if critical else 1)
+            if amount >= char["max_hp"] or failures >= 3:
+                state.update_character(
+                    char_id, hp=0, alive=False, stable=False,
+                    death_failures=failures,
+                )
+            else:
+                state.update_character(
+                    char_id, hp=0, alive=True, stable=False,
+                    death_failures=failures,
+                )
+                state.add_condition(char_id, "Unconscious")
+            return 0
+        remaining = amount - char["hp"]
         new_hp = max(char["hp"] - amount, 0)
-        state.update_character(char_id, hp=new_hp, alive=new_hp > 0)
+        if new_hp == 0:
+            if remaining >= char["max_hp"]:
+                state.update_character(
+                    char_id, hp=0, alive=False, stable=False,
+                    death_successes=0, death_failures=0,
+                )
+            else:
+                state.update_character(
+                    char_id, hp=0, alive=True, stable=False,
+                    death_successes=0, death_failures=0,
+                )
+                state.add_condition(char_id, "Unconscious")
+        else:
+            state.update_character(char_id, hp=new_hp, alive=True)
+            if "Unconscious" in char["conditions"]:
+                state.remove_condition(char_id, "Unconscious")
         return new_hp
 
     def _damage_monster(self, state, monster_id, amount):

@@ -76,6 +76,14 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "stand",
+            "description": "Right yourself from Prone, spending half your Speed of movement. Does not end your turn.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "dash",
             "description": "Take the Dash action: " + _action_description("Dash", "Gain extra movement."),
             "parameters": {"type": "object", "properties": {}},
@@ -392,6 +400,8 @@ def execute_tool(rules, state, actor_id, name, args):
         if error:
             return {"refused": True, "reason": error}
         return rules.cast_spell(state, actor_id, spell)
+    if name == "stand":
+        return rules.stand(state, actor_id)
     if name == "dash":
         return rules.dash(state, actor_id)
     if name == "disengage":

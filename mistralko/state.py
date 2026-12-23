@@ -39,7 +39,9 @@ class GameState:
                 class_name TEXT, background TEXT, species TEXT,
                 experience INTEGER DEFAULT 0, speed INTEGER DEFAULT 30,
                 equipped_weapon TEXT, equipped_armor TEXT,
-                equipped_shield INTEGER DEFAULT 0
+                equipped_shield INTEGER DEFAULT 0,
+                death_successes INTEGER DEFAULT 0, death_failures INTEGER DEFAULT 0,
+                stable INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS monsters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
@@ -78,6 +80,9 @@ class GameState:
             "equipped_weapon": "TEXT",
             "equipped_armor": "TEXT",
             "equipped_shield": "INTEGER DEFAULT 0",
+            "death_successes": "INTEGER DEFAULT 0",
+            "death_failures": "INTEGER DEFAULT 0",
+            "stable": "INTEGER DEFAULT 0",
         }
         for name, definition in additions.items():
             if name not in cols:
@@ -257,6 +262,7 @@ class GameState:
         abilities=None, proficiencies=None, currency=None, class_name=None,
         background=None, species=None, experience=0, speed=30,
         equipped_weapon=None, equipped_armor=None, equipped_shield=False,
+        death_successes=0, death_failures=0, stable=False,
     ):
         if currency is None:
             currency = {"gp": gold}
@@ -281,6 +287,8 @@ class GameState:
             "background": background, "species": species, "experience": int(experience),
             "speed": int(speed), "equipped_weapon": equipped_weapon,
             "equipped_armor": equipped_armor, "equipped_shield": int(bool(equipped_shield)),
+            "death_successes": int(death_successes), "death_failures": int(death_failures),
+            "stable": int(bool(stable)),
         }
         columns = ",".join(values)
         placeholders = ",".join("?" for _ in values)
@@ -350,8 +358,9 @@ class GameState:
         for key in ("abilities", "proficiencies"):
             if key in fields and not isinstance(fields[key], str):
                 fields[key] = json.dumps(fields[key])
-        if "equipped_shield" in fields:
-            fields["equipped_shield"] = int(bool(fields["equipped_shield"]))
+        for key in ("equipped_shield", "stable"):
+            if key in fields:
+                fields[key] = int(bool(fields[key]))
         self._update("characters", id, fields)
 
     def update_monster(self, id, **fields):
@@ -395,6 +404,9 @@ class GameState:
             "speed": row["speed"] or 30, "equipped_weapon": row["equipped_weapon"],
             "equipped_armor": row["equipped_armor"],
             "equipped_shield": bool(row["equipped_shield"]),
+            "death_successes": row["death_successes"] or 0,
+            "death_failures": row["death_failures"] or 0,
+            "stable": bool(row["stable"]),
         }
 
     def _monster(self, row):

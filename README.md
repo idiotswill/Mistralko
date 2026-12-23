@@ -83,9 +83,10 @@ In: action economy, full combat action list (attack, offhand attack, cast a spel
 (fireball subset), dash, disengage, dodge, help, hide, ready, use an object), movement,
 advantage/disadvantage, saving throws, conditions, reaction-limited opportunity attacks,
 initiative with individual monster turns (including pursuit), tactical narration with
-agency hand-back. **Undeath mechanic:** when the PC would die, they rise with half
-max HP and the Undead condition, but max HP is permanently reduced by 2; final defeat
-only when max HP is nearly gone.
+agency hand-back. **Death rules:** at 0 HP the PC is unconscious and makes death saving
+throws at the start of their turn; three failures means death, three successes means stable,
+and natural 1/20 have their normal death-save effects. There is no automatic undeath
+transformation. Only **Wait** ends the player's turn and advances monsters.
 
 ## M3 scope
 

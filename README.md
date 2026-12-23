@@ -114,7 +114,8 @@ In: generic `attempt` ability checks for free-form player actions, exploration t
 (`persuade`, `intimidate`, `deceive`, `investigate`, `perceive`), persistent NPC
 dispositions and world flags, selective memory retrieval, and a peaceful `waystation`
 starting location with no monsters or active combat. In combat, attempts use an action;
-outside combat they do not use combat action economy. Every turn requires a rules tool,
+outside combat they do not use combat action economy. Successful Perception checks return
+known exits and visible creatures from the current room. Every turn requires a rules tool,
 and narrators receive current engine state; `attempt` is check-only, so off-map arrival,
 inn services, and rest need dedicated state-changing tools in a later rules milestone.
 

@@ -292,7 +292,7 @@ class DM:
     def _unsupported_narration(self, text, events):
         flattened = list(self._flatten_events(events))
         lower = text.lower()
-        if re.search(r"\bplayer rolled\b|\bface dice:|\bengine result:|\bcurrent state:", lower):
+        if re.search(r"\bplayer rolled\b|\bface dice:|\braw faces:|\bfinal totals:|\bengine result:|\bcurrent state:", lower):
             return True
         if re.search(
             r"\b(no path|no road|closed loop|whole world|no hidden|no concealed|"
@@ -348,6 +348,8 @@ class DM:
         return False
 
     def _grounded_narration(self, text, events):
+        if any(event.get("observations") for event in self._flatten_events(events)):
+            return self._fallback_narration(events)
         if self._unsupported_narration(text, events):
             return self._fallback_narration(events)
         return text
@@ -388,18 +390,18 @@ class DM:
                 "attempt", "persuade", "intimidate", "deceive", "investigate", "perceive"
             ):
                 label = e.get("description") or e.get("target") or "The attempt"
+                if e.get("skill"):
+                    label = f"{e.get('ability', '').title()} ({e.get('skill').title()})"
                 if e.get("auto_success"):
                     lines.append(f"{label}: automatic success.")
                 else:
                     outcome = "succeeds" if e.get("success") else "fails"
-                    dice_note = ""
-                    if e.get("dice_mode"):
-                        label = "raw faces" if e.get("dice_mode") == "face" else "final totals"
-                        dice_note = f" ({label}: {e.get('rolls')})"
                     lines.append(
-                        f"{label}: {e.get('ability')} check total {e.get('total')} vs DC "
-                        f"{e.get('dc')} — {outcome}.{dice_note}"
+                        f"{label}: total {e.get('total')} vs DC {e.get('dc')} — {outcome}."
                     )
+                lines.extend(e.get("observations", []))
+                if e.get("skill") == "perception" and not e.get("observations"):
+                    lines.append("The engine has no additional details to report.")
             elif e.get("action") == "remember":
                 record = e.get("record", {})
                 lines.append(f"Remembered {record.get('subject')}: {record.get('fact')}")

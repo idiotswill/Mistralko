@@ -212,6 +212,24 @@ class PlayerDiceTest(unittest.TestCase):
         self.assertEqual(dm.pending_calls, [])
         self.assertIsNone(dm.pending_dice_purpose)
 
+    def test_perception_resume_returns_observations(self):
+        dm, state, llm = make_dm(
+            [], [tool_call("perceive", {"description": "look for exits"}), narration("Dice needed.")]
+        )
+        state.set_combat(None)
+        state.setup_map(
+            {"gate-hall": ["waystation", "guard-post"], "waystation": ["gate-hall"], "guard-post": ["gate-hall"]},
+            ["gate-hall", "waystation", "guard-post"], "waystation",
+        )
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I look for exits")
+        llm.responses.append(narration("Perception resolved."))
+        result = dm.take_turn("nat 18")
+        self.assertIn("Known exits:", result["narration"])
+        self.assertIn("Visible creatures:", result["narration"])
+        self.assertEqual(dm.pending_calls, [])
+        self.assertIsNone(dm.pending_dice_purpose)
+
     def test_total_check_does_not_add_modifier_again(self):
         state = GameState()
         state.create_character(

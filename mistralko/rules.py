@@ -983,6 +983,23 @@ class Rules:
     def get_state_tool(self, state):
         return {"snapshot": state.snapshot(include_world_memory=False)}
 
+    def _perception_observations(self, state, actor):
+        room = actor["room"]
+        known = set(state.known_rooms())
+        exits = [exit_room for exit_room in state.room_graph().get(room, []) if exit_room in known]
+        creatures = [
+            f"{monster['name']} ({monster['id']})"
+            for monster in state.monsters()
+            if monster["alive"] and monster["room"] == room
+        ]
+        observations = [
+            "Known exits: " + (", ".join(exits) if exits else "none")
+        ]
+        observations.append(
+            "Visible creatures: " + (", ".join(creatures) if creatures else "none")
+        )
+        return observations
+
     def attempt(self, state, actor_id, description, ability="dexterity", dc=12,
                 advantage=0, auto_success=False, skill=None, tool=None, bonus=0):
         if not isinstance(description, str) or not description.strip():
@@ -1009,10 +1026,15 @@ class Rules:
             if error:
                 return error
             state.set_combat(combat)
-        return {
+        response = {
             "action": "attempt", "description": description.strip(),
             "actor": actor_id, **result,
         }
+        if result.get("skill") == "perception":
+            response["observations"] = (
+                self._perception_observations(state, actor) if result.get("success") else []
+            )
+        return response
 
     def exploration_action(self, state, actor_id, name, description, target=None):
         config = EXPLORATION_ACTIONS.get(name)

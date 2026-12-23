@@ -25,12 +25,12 @@ class AttemptTest(unittest.TestCase):
         self.assertTrue(result["success"])
         self.assertIsNone(state.combat())
 
-    def test_natural_one_fails_even_at_low_dc(self):
+    def test_natural_one_uses_the_modified_total_on_ability_checks(self):
         state = exploration_state()
         result = Rules(FixedRng([1])).attempt(
             state, "ada", "Climb the wall", dc=1
         )
-        self.assertFalse(result["success"])
+        self.assertTrue(result["success"])
 
     def test_auto_success_skips_the_roll(self):
         state = exploration_state()

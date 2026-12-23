@@ -1,6 +1,6 @@
 import random
 
-from . import srd_data
+from . import srd_data as srd2024
 
 
 def refuse(reason):
@@ -17,11 +17,11 @@ ABILITIES = (
 )
 
 EXPLORATION_ACTIONS = {
-    "persuade": {"ability": "charisma", "dc": 13},
-    "intimidate": {"ability": "charisma", "dc": 13},
-    "deceive": {"ability": "charisma", "dc": 13},
-    "investigate": {"ability": "intelligence", "dc": 12},
-    "perceive": {"ability": "wisdom", "dc": 12},
+    "persuade": {"ability": "charisma", "skill": "persuasion", "dc": 13},
+    "intimidate": {"ability": "charisma", "skill": "intimidation", "dc": 13},
+    "deceive": {"ability": "charisma", "skill": "deception", "dc": 13},
+    "investigate": {"ability": "intelligence", "skill": "investigation", "dc": 12},
+    "perceive": {"ability": "wisdom", "skill": "perception", "dc": 12},
 }
 
 
@@ -39,7 +39,10 @@ class Rules:
         roll = self.rng.randint(1, 20)
         return roll, [roll]
 
-    def resolve_attack(self, attacker, target, attack_bonus, damage_sides, damage_bonus, advantage=0):
+    def resolve_attack(
+        self, attacker, target, attack_bonus, damage_sides, damage_bonus,
+        advantage=0, damage_count=1,
+    ):
         attack_roll, rolls = self.roll_d20(advantage)
         total = attack_roll + attack_bonus
         hit = attack_roll == 20 or (attack_roll != 1 and total >= target["ac"])
@@ -48,7 +51,7 @@ class Rules:
             "rolls": rolls, "advantage": advantage, "total": total, "hit": hit,
         }
         if hit:
-            result["damage"] = self.roll(damage_sides) + damage_bonus
+            result["damage"] = self.roll(damage_sides, damage_count) + damage_bonus
             result["critical"] = attack_roll == 20
         return result
 
@@ -56,9 +59,241 @@ class Rules:
         if "Stunned" in target.get("conditions", []) and ability in ("strength", "dexterity"):
             return {"target": target["id"], "ability": ability, "dc": dc, "save_roll": None,
                     "rolls": [], "total": None, "success": False, "auto_fail": True}
+        ability = ability.lower()
+        modifier = 0
+        proficiency = 0
+        if "abilities" in target:
+            modifier = srd2024.ability_modifier(target["abilities"].get(ability, 10))
+            if ability in target.get("proficiencies", {}).get("saves", []):
+                proficiency = srd2024.proficiency_bonus(target.get("level", 1))
         roll, rolls = self.roll_d20()
-        return {"target": target["id"], "ability": ability, "dc": dc, "save_roll": roll,
-                "rolls": rolls, "total": roll, "success": roll == 20 or roll >= dc}
+        total = roll + modifier + proficiency
+        return {
+            "target": target["id"], "ability": ability, "dc": dc,
+            "save_roll": roll, "rolls": rolls, "total": total,
+            "ability_modifier": modifier, "proficiency_bonus": proficiency,
+            "success": total >= dc,
+        }
+
+    def _validate_check(self, ability, dc, skill, tool, advantage, bonus, auto_success):
+        if not isinstance(ability, str) or ability.lower() not in ABILITIES:
+            return refuse(f"ability must be one of: {', '.join(ABILITIES)}"), None
+        ability = ability.lower()
+        if isinstance(dc, bool) or not isinstance(dc, int) or not 1 <= dc <= 30:
+            return refuse("dc must be an integer from 1 to 30"), None
+        if isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1):
+            return refuse("advantage must be -1, 0, or 1"), None
+        if isinstance(bonus, bool) or not isinstance(bonus, int):
+            return refuse("bonus must be an integer"), None
+        if not isinstance(auto_success, bool):
+            return refuse("auto_success must be a boolean"), None
+        skill_key = None
+        if skill is not None:
+            skill_key = srd2024.normalize_skill(skill)
+            if not skill_key:
+                return refuse("unknown skill"), None
+            if srd2024.skill_ability(skill_key) != ability:
+                return refuse("skill does not match ability"), None
+        if tool is not None and (not isinstance(tool, str) or not tool.strip()):
+            return refuse("tool must be a non-empty string"), None
+        return None, {
+            "ability": ability, "dc": dc, "skill": skill_key,
+            "tool": tool.strip() if tool else None, "advantage": advantage,
+            "bonus": bonus, "auto_success": auto_success,
+        }
+
+    def _check_from_sheet(self, sheet, request):
+        ability = request["ability"]
+        skill = request["skill"]
+        tool = request["tool"]
+        proficiencies = sheet.get("proficiencies", {})
+        skill_proficient = bool(skill and skill in proficiencies.get("skills", []))
+        tool_proficient = bool(tool and tool in proficiencies.get("tools", []))
+        if not proficiencies and sheet.get("skills"):
+            skill_proficient = bool(skill and skill in sheet["skills"])
+        proficiency = 0
+        if skill_proficient or tool_proficient:
+            proficiency = sheet.get(
+                "proficiency_bonus", srd2024.proficiency_bonus(sheet.get("level", 1))
+            )
+        if "ability_modifiers" in sheet:
+            modifier = sheet["ability_modifiers"].get(ability, 0)
+        elif sheet.get("abilities"):
+            modifier = srd2024.ability_modifier(sheet["abilities"].get(ability, 10))
+        else:
+            modifier = 0
+        advantage = clamp_advantage(
+            request["advantage"] + (1 if skill_proficient and tool_proficient else 0)
+        )
+        if request["auto_success"]:
+            roll, rolls, total, success = None, [], None, True
+        else:
+            roll, rolls = self.roll_d20(advantage)
+            total = roll + modifier + proficiency + request["bonus"]
+            success = total >= request["dc"]
+        return {
+            "ability": ability, "skill": skill, "tool": tool, "dc": request["dc"],
+            "ability_modifier": modifier, "proficiency_bonus": proficiency,
+            "bonus": request["bonus"], "advantage": advantage,
+            "proficient": skill_proficient or tool_proficient,
+            "roll": roll, "rolls": rolls, "total": total,
+            "success": success, "auto_success": request["auto_success"],
+        }
+
+    def ability_check(self, state, actor_id, ability, dc, skill=None, tool=None,
+                      advantage=0, bonus=0, auto_success=False):
+        error, request = self._validate_check(
+            ability, dc, skill, tool, advantage, bonus, auto_success
+        )
+        if error:
+            return error
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        result = self._check_from_sheet(actor, request)
+        return {"action": "ability_check", "actor": actor_id, **result}
+
+    def passive_check(self, state, actor_id, ability, skill=None, tool=None, bonus=0):
+        error, request = self._validate_check(
+            ability, 10, skill, tool, 0, bonus, True
+        )
+        if error:
+            return error
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        result = self._check_from_sheet(actor, request)
+        result["total"] = 10 + result["ability_modifier"] + result["proficiency_bonus"] + bonus
+        result["passive"] = True
+        return {"action": "passive_check", "actor": actor_id, **result}
+
+    def contest(self, state, actor_id, target_id, ability, skill=None, advantage=0):
+        error, request = self._validate_check(
+            ability, 1, skill, None, advantage, 0, False
+        )
+        if error:
+            return error
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        target = state.character(target_id) or state.monster(target_id)
+        if not target:
+            return refuse("unknown contestant")
+        first = self._check_from_sheet(actor, request)
+        second = self._check_from_sheet(target, request)
+        winner = None if first["total"] == second["total"] else (
+            actor_id if first["total"] > second["total"] else target_id
+        )
+        return {
+            "action": "contest", "ability": ability, "skill": request["skill"],
+            "participants": [
+                {"actor": actor_id, **first}, {"actor": target_id, **second},
+            ],
+            "winner": winner, "tie": winner is None,
+        }
+
+    def gain_experience(self, state, actor_id, amount):
+        actor = state.character(actor_id)
+        if not actor:
+            return refuse("unknown character")
+        if isinstance(amount, bool) or not isinstance(amount, int) or amount < 0:
+            return refuse("experience amount must be a non-negative integer")
+        experience = actor["experience"] + amount
+        level = srd2024.level_for_xp(experience)
+        state.update_character(actor_id, experience=experience, level=level)
+        return {
+            "action": "gain_experience", "actor": actor_id,
+            "experience": experience, "level": level,
+            "proficiency_bonus": srd2024.proficiency_bonus(level),
+        }
+
+    def buy_item(self, state, actor_id, item_id, quantity=1):
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            return refuse("quantity must be a positive integer")
+        item = srd2024.item(item_id)
+        if not item or item.get("cost_cp") is None:
+            return refuse("item is not available for purchase")
+        cost = item["cost_cp"] * quantity
+        available = state.currency_cp(actor_id)
+        if available < cost:
+            return refuse("not enough currency")
+        state.set_currency(actor_id, srd2024.currency_from_cp(available - cost))
+        state.add_item(actor_id, item["id"], quantity)
+        return {
+            "action": "purchase", "actor": actor_id, "item": item["id"],
+            "quantity": quantity, "cost_cp": cost,
+            "currency": state.character(actor_id)["currency"],
+        }
+
+    def sell_item(self, state, actor_id, item_id, quantity=1):
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            return refuse("quantity must be a positive integer")
+        item = srd2024.item(item_id)
+        if not item or item.get("cost_cp") is None:
+            return refuse("item has no sale value")
+        if state.item_count(actor_id, item["id"]) < quantity:
+            return refuse("not enough items to sell")
+        proceeds = item["cost_cp"] * quantity // 2
+        state.remove_item(actor_id, item["id"], quantity)
+        state.add_currency(actor_id, cp=proceeds)
+        return {
+            "action": "sale", "actor": actor_id, "item": item["id"],
+            "quantity": quantity, "proceeds_cp": proceeds,
+            "currency": state.character(actor_id)["currency"],
+        }
+
+    def equip_item(self, state, actor_id, item_id):
+        actor = state.character(actor_id)
+        if not actor or not actor["alive"]:
+            return refuse("character is not alive")
+        item = srd2024.item(item_id)
+        if not item or item["id"] not in actor["inventory"]:
+            return refuse("item is not in inventory")
+        category = item["category"]
+        fields = {}
+        if "melee" in category or "ranged" in category:
+            fields["equipped_weapon"] = item["id"]
+        elif category.endswith("_armor") and category != "shield_armor":
+            fields["equipped_armor"] = item["id"]
+        elif category == "shield_armor":
+            fields["equipped_shield"] = True
+        else:
+            return refuse("item is not equipment")
+        state.update_character(actor_id, **fields)
+        return {"action": "equip", "actor": actor_id, "item": item["id"], **fields}
+
+    def armor_class(self, state, actor_id):
+        actor = state.character(actor_id)
+        if not actor:
+            return refuse("unknown character")
+        dexterity = srd2024.ability_modifier(actor["abilities"].get("dexterity", 10))
+        base = 10 + dexterity
+        ac = base
+        armor = srd2024.item(actor.get("equipped_armor"))
+        if armor:
+            if armor.get("uses_dexterity"):
+                if armor.get("max_dex_modifier") is not None:
+                    dexterity = min(dexterity, armor["max_dex_modifier"])
+                ac = armor["ac_base"] + dexterity
+            else:
+                ac = armor["ac_base"]
+        shield_bonus = 0
+        if actor.get("equipped_shield"):
+            training = actor.get("proficiencies", {}).get("armor", [])
+            if "shield" in training or "all" in training:
+                shield_bonus = 2
+                ac += shield_bonus
+        return {
+            "action": "armor_class", "actor": actor_id, "ac": ac,
+            "base_ac": base, "armor": armor["id"] if armor else None,
+            "shield_bonus": shield_bonus,
+        }
 
     def _fresh_economy(self):
         return {"action": True, "bonus": True, "reaction": True, "movement": 1}
@@ -202,9 +437,49 @@ class Rules:
             advantage -= 1
         if "Prone" in target["conditions"]:
             advantage += 1
-        result = self.resolve_attack(
-            pc["name"], target, 3, 8, 2, advantage=clamp_advantage(advantage)
-        )
+        advantage = clamp_advantage(advantage)
+        weapon = srd2024.item(pc.get("equipped_weapon"))
+        if not weapon or not weapon.get("damage"):
+            result = self.resolve_attack(
+                pc["name"], target, 3, 8, 2, advantage=advantage
+            )
+        else:
+            damage = weapon["damage"]
+            attack_ability = weapon.get("attack_ability", "strength")
+            properties = [str(value).lower() for value in weapon.get("properties", [])]
+            if "finesse" in properties:
+                attack_ability = (
+                    "dexterity"
+                    if pc["abilities"].get("dexterity", 10) > pc["abilities"].get("strength", 10)
+                    else "strength"
+                )
+            modifier = srd2024.ability_modifier(pc["abilities"].get(attack_ability, 10))
+            weapon_training = pc.get("proficiencies", {}).get("weapons", [])
+            category = weapon["category"]
+            proficient = bool(
+                weapon["id"] in weapon_training
+                or category in weapon_training
+                or category.split("_")[0] in weapon_training
+                or "all" in weapon_training
+            )
+            attack_bonus = modifier + (
+                srd2024.proficiency_bonus(pc.get("level", 1)) if proficient else 0
+            )
+            if damage.get("sides") is None:
+                damage_sides, damage_count = 1, 1
+                damage_bonus = damage.get("fixed", 1) - 1 + modifier
+            else:
+                damage_sides = damage["sides"]
+                damage_count = damage.get("count", 1)
+                damage_bonus = modifier
+            result = self.resolve_attack(
+                pc["name"], target, attack_bonus, damage_sides, damage_bonus,
+                advantage=advantage, damage_count=damage_count,
+            )
+            result.update({
+                "weapon": weapon["id"], "attack_ability": attack_ability,
+                "attack_bonus": attack_bonus, "damage_dice": damage,
+            })
         result["action"] = "readied_attack" if readied else "attack"
         if result["hit"]:
             result["target_hp"] = self._damage_monster(state, target["id"], result["damage"])
@@ -235,21 +510,17 @@ class Rules:
         return {"snapshot": state.snapshot(include_world_memory=False)}
 
     def attempt(self, state, actor_id, description, ability="dexterity", dc=12,
-                advantage=0, auto_success=False):
+                advantage=0, auto_success=False, skill=None, tool=None, bonus=0):
         if not isinstance(description, str) or not description.strip():
             return refuse("description must be a non-empty string")
-        if not isinstance(ability, str) or ability.lower() not in ABILITIES:
-            return refuse(f"ability must be one of: {', '.join(ABILITIES)}")
-        if isinstance(dc, bool) or not isinstance(dc, int) or not 1 <= dc <= 30:
-            return refuse("dc must be an integer from 1 to 30")
-        if isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1):
-            return refuse("advantage must be -1, 0, or 1")
-        if not isinstance(auto_success, bool):
-            return refuse("auto_success must be a boolean")
+        error, request = self._validate_check(
+            ability, dc, skill, tool, advantage, bonus, auto_success
+        )
+        if error:
+            return error
         actor = state.character(actor_id)
         if not actor or not actor["alive"]:
             return refuse("character is not alive")
-        ability = ability.lower()
         combat = state.combat()
         in_combat = bool(combat and combat.get("active"))
         if in_combat:
@@ -258,19 +529,12 @@ class Rules:
             error = self._consume_action(combat, "attempt")
             if error:
                 return error
-        if auto_success:
-            roll, rolls, total, success = None, [], None, True
-        else:
-            roll, rolls = self.roll_d20(advantage)
-            total = roll
-            success = roll == 20 or (roll != 1 and total >= dc)
+        result = self._check_from_sheet(actor, request)
         if in_combat:
             state.set_combat(combat)
         return {
             "action": "attempt", "description": description.strip(),
-            "ability": ability, "dc": dc, "advantage": advantage,
-            "roll": roll, "rolls": rolls, "total": total,
-            "success": success, "auto_success": auto_success,
+            "actor": actor_id, **result,
         }
 
     def exploration_action(self, state, actor_id, name, description, target=None):
@@ -280,7 +544,8 @@ class Rules:
         if target is not None and (not isinstance(target, str) or not target.strip()):
             return refuse("target must be a non-empty string")
         result = self.attempt(
-            state, actor_id, description, ability=config["ability"], dc=config["dc"]
+            state, actor_id, description, ability=config["ability"],
+            skill=config["skill"], dc=config["dc"]
         )
         if result.get("refused"):
             return result

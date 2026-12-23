@@ -28,6 +28,9 @@ TOOL_SCHEMAS = [
                     "ability": {"type": "string", "enum": ["strength", "dexterity", "constitution", "intelligence", "wisdom", "charisma"]},
                     "dc": {"type": "integer", "minimum": 1, "maximum": 30},
                     "advantage": {"type": "integer", "enum": [-1, 0, 1]},
+                    "skill": {"type": "string", "description": "Optional SRD skill name, such as stealth or persuasion."},
+                    "tool": {"type": "string", "description": "Optional proficient tool, such as thieves_tools."},
+                    "bonus": {"type": "integer", "description": "Optional circumstantial modifier."},
                     "auto_success": {"type": "boolean"},
                 },
                 "required": ["description"],
@@ -131,6 +134,48 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {"item": {"type": "string"}},
                 "required": ["item"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "buy_item",
+            "description": "Purchase SRD equipment or adventuring gear with the character's currency.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item_id": {"type": "string"},
+                    "quantity": {"type": "integer", "minimum": 1},
+                },
+                "required": ["item_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sell_item",
+            "description": "Sell equipment or adventuring gear for half its SRD value.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "item_id": {"type": "string"},
+                    "quantity": {"type": "integer", "minimum": 1},
+                },
+                "required": ["item_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "equip_item",
+            "description": "Equip a weapon, suit of armor, or shield already in the character's inventory.",
+            "parameters": {
+                "type": "object",
+                "properties": {"item_id": {"type": "string"}},
+                "required": ["item_id"],
             },
         },
     },
@@ -281,10 +326,17 @@ def execute_tool(rules, state, actor_id, name, args):
         ability, error = _optional_string_arg(args, "ability", "dexterity")
         if error:
             return {"refused": True, "reason": error}
+        skill, error = _optional_string_arg(args, "skill")
+        if error:
+            return {"refused": True, "reason": error}
+        tool, error = _optional_string_arg(args, "tool")
+        if error:
+            return {"refused": True, "reason": error}
         return rules.attempt(
             state, actor_id, description, ability=ability,
             dc=args.get("dc", 12), advantage=args.get("advantage", 0),
-            auto_success=args.get("auto_success", False),
+            auto_success=args.get("auto_success", False), skill=skill,
+            tool=tool, bonus=args.get("bonus", 0),
         )
     if name in EXPLORATION_ACTIONS:
         description, error = _string_arg(args, "description")
@@ -360,6 +412,15 @@ def execute_tool(rules, state, actor_id, name, args):
         if error:
             return {"refused": True, "reason": error}
         return rules.use_item(state, actor_id, item)
+    if name in ("buy_item", "sell_item", "equip_item"):
+        item_id, error = _string_arg(args, "item_id")
+        if error:
+            return {"refused": True, "reason": error}
+        if name == "buy_item":
+            return rules.buy_item(state, actor_id, item_id, args.get("quantity", 1))
+        if name == "sell_item":
+            return rules.sell_item(state, actor_id, item_id, args.get("quantity", 1))
+        return rules.equip_item(state, actor_id, item_id)
     if name == "move":
         room, error = _string_arg(args, "room")
         if error:

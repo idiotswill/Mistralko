@@ -4,6 +4,7 @@ import urllib.request
 BASE_URL = "https://raw.githubusercontent.com/idiotswill/Mistralko/vibe/m1-one-fight-b4d637"
 
 FILES = [
+    "mistralko/updater.py",
     "mistralko/server.py",
     "mistralko/dm.py",
     "mistralko/rules.py",
@@ -16,6 +17,9 @@ FILES = [
     "srd/conditions.json",
     "srd/actions.json",
     "srd/mechanics.json",
+    "srd_2024/core.json",
+    "srd_2024/equipment.json",
+    "srd_2024/ATTRIBUTION.md",
 ]
 
 

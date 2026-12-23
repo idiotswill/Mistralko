@@ -3,6 +3,8 @@ import re
 import sqlite3
 import time
 
+from . import srd_data as srd2024
+
 
 _MEMORY_STOPWORDS = {
     "about", "after", "again", "against", "are", "because", "been", "before",
@@ -31,7 +33,13 @@ class GameState:
             CREATE TABLE IF NOT EXISTS characters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
                 ac INTEGER, room TEXT, inventory TEXT, alive INTEGER,
-                conditions TEXT DEFAULT '[]', gold INTEGER DEFAULT 0
+                conditions TEXT DEFAULT '[]', gold INTEGER DEFAULT 0,
+                level INTEGER DEFAULT 1, abilities TEXT DEFAULT '{}',
+                proficiencies TEXT DEFAULT '{}', currency TEXT DEFAULT '{}',
+                class_name TEXT, background TEXT, species TEXT,
+                experience INTEGER DEFAULT 0, speed INTEGER DEFAULT 30,
+                equipped_weapon TEXT, equipped_armor TEXT,
+                equipped_shield INTEGER DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS monsters(
                 id TEXT PRIMARY KEY, name TEXT, hp INTEGER, max_hp INTEGER,
@@ -56,8 +64,24 @@ class GameState:
             if "conditions" not in cols:
                 self.db.execute(f"ALTER TABLE {table} ADD COLUMN conditions TEXT DEFAULT '[]'")
         cols = [r["name"] for r in self.db.execute("PRAGMA table_info(characters)")]
-        if "gold" not in cols:
-            self.db.execute("ALTER TABLE characters ADD COLUMN gold INTEGER DEFAULT 0")
+        additions = {
+            "gold": "INTEGER DEFAULT 0",
+            "level": "INTEGER DEFAULT 1",
+            "abilities": "TEXT DEFAULT '{}'",
+            "proficiencies": "TEXT DEFAULT '{}'",
+            "currency": "TEXT DEFAULT '{}'",
+            "class_name": "TEXT",
+            "background": "TEXT",
+            "species": "TEXT",
+            "experience": "INTEGER DEFAULT 0",
+            "speed": "INTEGER DEFAULT 30",
+            "equipped_weapon": "TEXT",
+            "equipped_armor": "TEXT",
+            "equipped_shield": "INTEGER DEFAULT 0",
+        }
+        for name, definition in additions.items():
+            if name not in cols:
+                self.db.execute(f"ALTER TABLE characters ADD COLUMN {name} {definition}")
         self.db.commit()
 
     def setup_map(self, graph, known_rooms, safe_room, time_minutes=540):
@@ -90,7 +114,44 @@ class GameState:
         self._set_meta("time", self.time_minutes() + minutes)
 
     def add_gold(self, id, amount):
-        self._update("characters", id, {"gold": self.character(id)["gold"] + amount})
+        if isinstance(amount, bool) or not isinstance(amount, int):
+            raise ValueError("gold amount must be an integer")
+        self.add_currency(id, gp=amount)
+
+    def set_currency(self, id, currency):
+        character = self.character(id)
+        if not character:
+            raise ValueError("unknown character")
+        normalized = srd2024.normalize_currency(currency)
+        canonical = srd2024.currency_from_cp(srd2024.currency_to_cp(normalized))
+        self._update("characters", id, {
+            "currency": json.dumps(canonical), "gold": canonical["gp"],
+        })
+        return canonical
+
+    def add_currency(self, id, **amounts):
+        character = self.character(id)
+        if not character:
+            raise ValueError("unknown character")
+        unknown = set(amounts) - set(srd2024.normalize_currency())
+        if unknown:
+            raise ValueError("unknown currency")
+        current = srd2024.currency_to_cp(character["currency"])
+        delta = 0
+        values = srd2024.core()["coins"]
+        for coin, amount in amounts.items():
+            if isinstance(amount, bool) or not isinstance(amount, int):
+                raise ValueError("currency amounts must be integers")
+            delta += amount * values[coin]
+        if current + delta < 0:
+            raise ValueError("currency cannot be negative")
+        return self.set_currency(id, srd2024.currency_from_cp(current + delta))
+
+    def currency_cp(self, id):
+        character = self.character(id)
+        if not character:
+            raise ValueError("unknown character")
+        return srd2024.currency_to_cp(character["currency"])
 
     def remember(self, subject, fact, kind="fact", disposition=0, tags=None):
         if not isinstance(subject, str) or not subject.strip():
@@ -191,13 +252,69 @@ class GameState:
     def safe_room(self):
         return self._get_meta("safe_room")
 
-    def create_character(self, id, name, hp, ac, room, inventory=None):
+    def create_character(
+        self, id, name, hp, ac, room, inventory=None, *, gold=0, level=1,
+        abilities=None, proficiencies=None, currency=None, class_name=None,
+        background=None, species=None, experience=0, speed=30,
+        equipped_weapon=None, equipped_armor=None, equipped_shield=False,
+    ):
+        if currency is None:
+            currency = {"gp": gold}
+        currency = srd2024.currency_from_cp(srd2024.currency_to_cp(currency))
+        abilities = abilities or {}
+        if not isinstance(abilities, dict):
+            raise ValueError("abilities must be an object")
+        abilities = {name: int(score) for name, score in abilities.items()}
+        proficiencies = proficiencies or {}
+        if not isinstance(proficiencies, dict):
+            raise ValueError("proficiencies must be an object")
+        proficiencies = {
+            key: list(value) if isinstance(value, (list, tuple, set)) else value
+            for key, value in proficiencies.items()
+        }
+        values = {
+            "id": id, "name": name, "hp": hp, "max_hp": hp, "ac": ac,
+            "room": room, "inventory": json.dumps(inventory or []), "alive": 1,
+            "conditions": "[]", "gold": currency["gp"], "level": int(level),
+            "abilities": json.dumps(abilities), "proficiencies": json.dumps(proficiencies),
+            "currency": json.dumps(currency), "class_name": class_name,
+            "background": background, "species": species, "experience": int(experience),
+            "speed": int(speed), "equipped_weapon": equipped_weapon,
+            "equipped_armor": equipped_armor, "equipped_shield": int(bool(equipped_shield)),
+        }
+        columns = ",".join(values)
+        placeholders = ",".join("?" for _ in values)
         self.db.execute(
-            "INSERT INTO characters(id,name,hp,max_hp,ac,room,inventory,alive,conditions) "
-            "VALUES(?,?,?,?,?,?,?,1,'[]')",
-            (id, name, hp, hp, ac, room, json.dumps(inventory or [])),
+            f"INSERT INTO characters({columns}) VALUES({placeholders})",
+            tuple(values.values()),
         )
         self.db.commit()
+
+    def add_item(self, id, item, quantity=1):
+        if not isinstance(item, str) or not item.strip():
+            raise ValueError("item must be a non-empty string")
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            raise ValueError("quantity must be a positive integer")
+        character = self.character(id)
+        if not character:
+            raise ValueError("unknown character")
+        self.set_inventory(id, character["inventory"] + [item] * quantity)
+
+    def remove_item(self, id, item, quantity=1):
+        if isinstance(quantity, bool) or not isinstance(quantity, int) or quantity < 1:
+            raise ValueError("quantity must be a positive integer")
+        character = self.character(id)
+        if not character or character["inventory"].count(item) < quantity:
+            return False
+        remaining = list(character["inventory"])
+        for _ in range(quantity):
+            remaining.remove(item)
+        self.set_inventory(id, remaining)
+        return True
+
+    def item_count(self, id, item):
+        character = self.character(id)
+        return character["inventory"].count(item) if character else 0
 
     def spawn_monster(self, id, name, hp, ac, room):
         self.db.execute(
@@ -226,6 +343,15 @@ class GameState:
         return [self._monster(r) for r in self.db.execute("SELECT * FROM monsters")]
 
     def update_character(self, id, **fields):
+        if "currency" in fields:
+            currency = srd2024.currency_from_cp(srd2024.currency_to_cp(fields["currency"]))
+            fields["currency"] = json.dumps(currency)
+            fields["gold"] = currency["gp"]
+        for key in ("abilities", "proficiencies"):
+            if key in fields and not isinstance(fields[key], str):
+                fields[key] = json.dumps(fields[key])
+        if "equipped_shield" in fields:
+            fields["equipped_shield"] = int(bool(fields["equipped_shield"]))
         self._update("characters", id, fields)
 
     def update_monster(self, id, **fields):
@@ -240,11 +366,35 @@ class GameState:
         self.db.commit()
 
     def _character(self, row):
+        abilities = {name: 10 for name in srd2024.ability_names()}
+        stored_abilities = json.loads(row["abilities"] or "{}")
+        if isinstance(stored_abilities, dict):
+            abilities.update(stored_abilities)
+        proficiencies = {
+            "skills": [], "saves": [], "tools": [], "weapons": [], "armor": [],
+        }
+        stored_proficiencies = json.loads(row["proficiencies"] or "{}")
+        if isinstance(stored_proficiencies, dict):
+            for key in proficiencies:
+                value = stored_proficiencies.get(key, [])
+                if isinstance(value, (list, tuple, set)):
+                    proficiencies[key] = list(value)
+        currency = json.loads(row["currency"] or "{}")
+        if not currency:
+            currency = {"gp": row["gold"] or 0}
+        currency = srd2024.normalize_currency(currency)
         return {
             "id": row["id"], "name": row["name"], "hp": row["hp"],
             "max_hp": row["max_hp"], "ac": row["ac"], "room": row["room"],
             "inventory": json.loads(row["inventory"] or "[]"), "alive": bool(row["alive"]),
             "conditions": json.loads(row["conditions"] or "[]"), "gold": row["gold"] or 0,
+            "level": row["level"] or 1, "abilities": abilities,
+            "proficiencies": proficiencies, "currency": currency,
+            "class_name": row["class_name"], "background": row["background"],
+            "species": row["species"], "experience": row["experience"] or 0,
+            "speed": row["speed"] or 30, "equipped_weapon": row["equipped_weapon"],
+            "equipped_armor": row["equipped_armor"],
+            "equipped_shield": bool(row["equipped_shield"]),
         }
 
     def _monster(self, row):

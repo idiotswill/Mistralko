@@ -67,6 +67,8 @@ Import structured 2024 rules data and implement ability scores, proficiency, ski
 
 Acceptance: checks use the correct modifiers and proficiency; characters and equipment are data-driven.
 
+Implementation checkpoint: the `srd_2024/` pack and deterministic sheet/check/equipment APIs are present, with legacy-save migration and combat eval coverage. The application remains a prototype; full class/spell/monster content and the later party, knowledge, narration, and campaign phases are not complete.
+
 ### Phase 2: World and knowledge
 
 Create the normalized world seed and separate DM truth, per-PC knowledge, public knowledge, and visibility rules. Add source and confidence metadata.
@@ -103,4 +105,4 @@ At every milestone checkpoint, explicitly report what is implemented, what remai
 
 ## Research basis
 
-Planning used the SRD 5.1 rule structure as a historical reference and full actual-play archives from Critical Role Campaigns 1 and 2 and The Adventure Zone Balance arc. Campaign analysis emphasized exploration, downtime, social play, persistent consequences, distributed knowledge, and player agency. The 2024 rules decision supersedes the historical rules baseline for implementation.
+Planning used the SRD 5.1 rule structure as a historical reference and full actual-play archives from Critical Role Campaigns 1 and 2 and The Adventure Zone Balance arc. Campaign analysis emphasized exploration, downtime, social play, persistent consequences, distributed knowledge, and player agency. Implementation now uses SRD 5.2.1; the 2024 rules decision supersedes the historical rules baseline.

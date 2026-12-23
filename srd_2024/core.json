@@ -1,0 +1,452 @@
+{
+  "source": {
+    "name": "System Reference Document 5.2.1",
+    "publisher": "Wizards of the Coast LLC",
+    "url": "https://www.dndbeyond.com/srd",
+    "license": "CC-BY-4.0",
+    "attribution": "This work includes material from the System Reference Document 5.2.1 (“SRD 5.2.1”) by Wizards of the Coast LLC, available at https://www.dndbeyond.com/srd. The SRD 5.2.1 is licensed under the Creative Commons Attribution 4.0 International License, available at https://creativecommons.org/licenses/by/4.0/legalcode."
+  },
+  "abilities": [
+    "strength",
+    "dexterity",
+    "constitution",
+    "intelligence",
+    "wisdom",
+    "charisma"
+  ],
+  "ability_modifiers": [
+    {
+      "min": 1,
+      "max": 1,
+      "modifier": -5
+    },
+    {
+      "min": 2,
+      "max": 3,
+      "modifier": -4
+    },
+    {
+      "min": 4,
+      "max": 5,
+      "modifier": -3
+    },
+    {
+      "min": 6,
+      "max": 7,
+      "modifier": -2
+    },
+    {
+      "min": 8,
+      "max": 9,
+      "modifier": -1
+    },
+    {
+      "min": 10,
+      "max": 11,
+      "modifier": 0
+    },
+    {
+      "min": 12,
+      "max": 13,
+      "modifier": 1
+    },
+    {
+      "min": 14,
+      "max": 15,
+      "modifier": 2
+    },
+    {
+      "min": 16,
+      "max": 17,
+      "modifier": 3
+    },
+    {
+      "min": 18,
+      "max": 19,
+      "modifier": 4
+    },
+    {
+      "min": 20,
+      "max": 21,
+      "modifier": 5
+    },
+    {
+      "min": 22,
+      "max": 23,
+      "modifier": 6
+    },
+    {
+      "min": 24,
+      "max": 25,
+      "modifier": 7
+    },
+    {
+      "min": 26,
+      "max": 27,
+      "modifier": 8
+    },
+    {
+      "min": 28,
+      "max": 29,
+      "modifier": 9
+    },
+    {
+      "min": 30,
+      "max": 30,
+      "modifier": 10
+    }
+  ],
+  "proficiency_bonus": [
+    {
+      "min": 1,
+      "max": 4,
+      "bonus": 2
+    },
+    {
+      "min": 5,
+      "max": 8,
+      "bonus": 3
+    },
+    {
+      "min": 9,
+      "max": 12,
+      "bonus": 4
+    },
+    {
+      "min": 13,
+      "max": 16,
+      "bonus": 5
+    },
+    {
+      "min": 17,
+      "max": 20,
+      "bonus": 6
+    },
+    {
+      "min": 21,
+      "max": 24,
+      "bonus": 7
+    },
+    {
+      "min": 25,
+      "max": 28,
+      "bonus": 8
+    },
+    {
+      "min": 29,
+      "max": 30,
+      "bonus": 9
+    }
+  ],
+  "skills": {
+    "acrobatics": {
+      "name": "Acrobatics",
+      "ability": "dexterity"
+    },
+    "animal_handling": {
+      "name": "Animal Handling",
+      "ability": "wisdom"
+    },
+    "arcana": {
+      "name": "Arcana",
+      "ability": "intelligence"
+    },
+    "athletics": {
+      "name": "Athletics",
+      "ability": "strength"
+    },
+    "deception": {
+      "name": "Deception",
+      "ability": "charisma"
+    },
+    "history": {
+      "name": "History",
+      "ability": "intelligence"
+    },
+    "insight": {
+      "name": "Insight",
+      "ability": "wisdom"
+    },
+    "intimidation": {
+      "name": "Intimidation",
+      "ability": "charisma"
+    },
+    "investigation": {
+      "name": "Investigation",
+      "ability": "intelligence"
+    },
+    "medicine": {
+      "name": "Medicine",
+      "ability": "wisdom"
+    },
+    "nature": {
+      "name": "Nature",
+      "ability": "intelligence"
+    },
+    "perception": {
+      "name": "Perception",
+      "ability": "wisdom"
+    },
+    "performance": {
+      "name": "Performance",
+      "ability": "charisma"
+    },
+    "persuasion": {
+      "name": "Persuasion",
+      "ability": "charisma"
+    },
+    "religion": {
+      "name": "Religion",
+      "ability": "intelligence"
+    },
+    "sleight_of_hand": {
+      "name": "Sleight Of Hand",
+      "ability": "dexterity"
+    },
+    "stealth": {
+      "name": "Stealth",
+      "ability": "dexterity"
+    },
+    "survival": {
+      "name": "Survival",
+      "ability": "wisdom"
+    }
+  },
+  "typical_dcs": {
+    "very_easy": 5,
+    "easy": 10,
+    "medium": 15,
+    "hard": 20,
+    "very_hard": 25,
+    "nearly_impossible": 30
+  },
+  "standard_array": [
+    15,
+    14,
+    13,
+    12,
+    10,
+    8
+  ],
+  "point_buy": {
+    "budget": 27,
+    "costs": {
+      "8": 0,
+      "9": 1,
+      "10": 2,
+      "11": 3,
+      "12": 4,
+      "13": 5,
+      "14": 7,
+      "15": 9
+    }
+  },
+  "coins": {
+    "cp": 1,
+    "sp": 10,
+    "ep": 50,
+    "gp": 100,
+    "pp": 1000
+  },
+  "classes": {
+    "barbarian": {
+      "name": "Barbarian",
+      "hit_die": 12,
+      "level_1_hp": 12,
+      "primary_abilities": [
+        "strength"
+      ]
+    },
+    "bard": {
+      "name": "Bard",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "charisma"
+      ]
+    },
+    "cleric": {
+      "name": "Cleric",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "wisdom"
+      ]
+    },
+    "druid": {
+      "name": "Druid",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "wisdom"
+      ]
+    },
+    "fighter": {
+      "name": "Fighter",
+      "hit_die": 10,
+      "level_1_hp": 10,
+      "primary_abilities": [
+        "strength",
+        "dexterity"
+      ]
+    },
+    "monk": {
+      "name": "Monk",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "dexterity",
+        "wisdom"
+      ]
+    },
+    "paladin": {
+      "name": "Paladin",
+      "hit_die": 10,
+      "level_1_hp": 10,
+      "primary_abilities": [
+        "strength",
+        "charisma"
+      ]
+    },
+    "ranger": {
+      "name": "Ranger",
+      "hit_die": 10,
+      "level_1_hp": 10,
+      "primary_abilities": [
+        "dexterity",
+        "wisdom"
+      ]
+    },
+    "rogue": {
+      "name": "Rogue",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "dexterity"
+      ]
+    },
+    "sorcerer": {
+      "name": "Sorcerer",
+      "hit_die": 6,
+      "level_1_hp": 6,
+      "primary_abilities": [
+        "charisma"
+      ]
+    },
+    "warlock": {
+      "name": "Warlock",
+      "hit_die": 8,
+      "level_1_hp": 8,
+      "primary_abilities": [
+        "charisma"
+      ]
+    },
+    "wizard": {
+      "name": "Wizard",
+      "hit_die": 6,
+      "level_1_hp": 6,
+      "primary_abilities": [
+        "intelligence"
+      ]
+    }
+  },
+  "travel_pace": {
+    "fast": {
+      "feet_per_minute": 400,
+      "miles_per_hour": 4,
+      "miles_per_day": 30
+    },
+    "normal": {
+      "feet_per_minute": 300,
+      "miles_per_hour": 3,
+      "miles_per_day": 24
+    },
+    "slow": {
+      "feet_per_minute": 200,
+      "miles_per_hour": 2,
+      "miles_per_day": 18
+    }
+  },
+  "experience_levels": [
+    {
+      "level": 1,
+      "xp": 0
+    },
+    {
+      "level": 2,
+      "xp": 300
+    },
+    {
+      "level": 3,
+      "xp": 900
+    },
+    {
+      "level": 4,
+      "xp": 2700
+    },
+    {
+      "level": 5,
+      "xp": 6500
+    },
+    {
+      "level": 6,
+      "xp": 14000
+    },
+    {
+      "level": 7,
+      "xp": 23000
+    },
+    {
+      "level": 8,
+      "xp": 34000
+    },
+    {
+      "level": 9,
+      "xp": 48000
+    },
+    {
+      "level": 10,
+      "xp": 64000
+    },
+    {
+      "level": 11,
+      "xp": 85000
+    },
+    {
+      "level": 12,
+      "xp": 100000
+    },
+    {
+      "level": 13,
+      "xp": 120000
+    },
+    {
+      "level": 14,
+      "xp": 140000
+    },
+    {
+      "level": 15,
+      "xp": 165000
+    },
+    {
+      "level": 16,
+      "xp": 195000
+    },
+    {
+      "level": 17,
+      "xp": 225000
+    },
+    {
+      "level": 18,
+      "xp": 265000
+    },
+    {
+      "level": 19,
+      "xp": 305000
+    },
+    {
+      "level": 20,
+      "xp": 355000
+    }
+  ]
+}

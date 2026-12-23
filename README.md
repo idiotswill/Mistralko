@@ -14,8 +14,9 @@ Pure Python 3.12 stdlib — no dependencies.
   disadvantage, saving throws, conditions (prone, poisoned, stunned), dice, attacks,
   damage, movement, opportunity attacks, items, generic ability checks, exploration,
   and victory/defeat
-- `mistralko/srd_data.py` + `srd/` — D&D 5e SRD rules data (conditions, combat actions,
-  mechanics) imported as JSON; see `srd/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)
+- `mistralko/srd_data.py` + `srd/` — legacy SRD 5.1 reference data plus the namespaced
+  SRD 5.2.1 compatibility fallback; `srd_2024/` contains the versioned 2024 data pack.
+  See `srd/ATTRIBUTION.md` and `srd_2024/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)
 - `mistralko/tools.py` — tool schemas exposed to the LLM + dispatch for combat,
   generic attempts, exploration checks, and world-memory recall/recording
 - `mistralko/llm.py` — Mistral API client (45s timeout, one retry) + `ScriptedLLM` for tests
@@ -68,6 +69,14 @@ The eval suite covers: exact damage on hit, no damage on miss, flee provoking
 opportunity attacks, unknown-room refusal, death being final, inventory persistence
 across turns, generic attempts, exploration checks, and selective world memory.
 
+## Phase 1: rules and characters
+
+In: structured SRD 5.2.1 ability, proficiency, skill, class, equipment, currency, and
+XP data; data-driven character sheets; ability checks, saving throws, contests, passive
+checks, inventory trading, equipment statistics, and legacy-save migration. Existing
+combat evals remain covered. Full class/spell/monster coverage, party knowledge, and
+stateful campaign services remain later phases.
+
 ## M2 scope
 
 In: action economy, full combat action list (attack, offhand attack, cast a spell
@@ -95,7 +104,7 @@ dispositions and world flags, selective memory retrieval, and a peaceful `waysta
 starting location with no monsters or active combat. In combat, attempts use an action;
 outside combat they do not use combat action economy. Every turn requires a rules tool,
 and narrators receive current engine state; `attempt` is check-only, so off-map arrival,
-trading, and rest need dedicated state-changing tools in a later rules milestone.
+inn services, and rest need dedicated state-changing tools in a later rules milestone.
 
 **Save migration:** existing saves keep their current progress. Use **New Game** after
 updating to start at the peaceful M4 location.

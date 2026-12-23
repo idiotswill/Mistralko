@@ -165,7 +165,7 @@ def eval_inventory_persists_across_turns():
     dm.take_turn("I drink my potion")
     ada = state.character("ada")
     assert ada["hp"] == 14 and ada["inventory"] == [], ada
-    llm.responses.append(narration("You look around."))
+    llm.responses.extend([tool_call("get_state"), narration("You look around.")])
     dm.take_turn("I look around")
     assert state.character("ada")["inventory"] == []
     assert len(state.history()) == 2

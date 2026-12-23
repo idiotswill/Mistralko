@@ -20,7 +20,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "attempt",
-            "description": "Resolve any described action with an ability check. Outside combat this is free-form exploration; in combat it uses your action. Choose an appropriate ability and DC, or use auto_success for a trivial action. Do not use this for attacks or spells.",
+            "description": "Resolve any described action with an ability check. Outside combat this is free-form exploration; in combat it uses your action. Choose an appropriate ability and DC, or use auto_success for a trivial action. This only rolls a check: it does not move, pay, rest, or change inventory. Do not use this for attacks or spells.",
             "parameters": {
                 "type": "object",
                 "properties": {

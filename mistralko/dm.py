@@ -10,7 +10,11 @@ those specific exploration checks. Do not use attempt for attacks or spells: att
 casting at a monster starts combat when needed. You may read the state freely with get_state
 and retrieve relevant memories with recall. After meaningful NPC or world events, use remember
 to preserve a disposition, quest, or flag. Call wait when you are done acting or want to end
-your turn without acting. Rules and state changes happen ONLY through tool calls and engine
+your turn without acting. Every player turn must call at least one rules tool, including
+get_state or wait for questions or no mechanical action. attempt only rolls a check; it does
+not move, pay, rest, or change inventory. Narrate only from engine results and the CURRENT
+STATE after tool calls; never claim a location, gold, item, HP, time, or combat change unless
+the engine state shows it. Rules and state changes happen ONLY through tool calls and engine
 responses - never invent state changes in your narration. If a tool refuses an action, explain
 the refusal to the player in character. Narrate EVERY engine event in order as prose: ability
 checks and dice rolls (note advantage/disadvantage), initiative, hits, damage, conditions,
@@ -101,16 +105,31 @@ class DM:
         events = list(initial_events)
         if events:
             messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
+            messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
         messages.append({"role": "user", "content": player_input})
         acted = False
         advanced = False
+        tool_called = False
+        narration_retries = 0
         for _ in range(6):
             response = self.llm.complete(messages, TOOL_SCHEMAS)
             if not response["tool_calls"]:
                 text = _text(response["content"])
+                if tool_called:
+                    if text.strip():
+                        return text, events
+                    return self._narrate(messages, events), events
+                narration_retries += 1
+                if narration_retries >= 2:
+                    return self._fallback_narration(events), events
                 if text.strip():
-                    return text, events
-                return self._narrate(messages, events), events
+                    messages.append({"role": "assistant", "content": text})
+                messages.append({
+                    "role": "user",
+                    "content": "RULES ENGINE REQUIRED: Call a rules tool before narrating. Use attempt for checks, move for known-room travel, or get_state/wait when no mechanical action is needed. Do not invent state changes.",
+                })
+                continue
+            tool_called = True
             messages.append(self._assistant_tool_message(response))
             metadata_only = True
             for call in response["tool_calls"]:
@@ -134,16 +153,22 @@ class DM:
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
-                    "content": json.dumps({"result": result}),
+                    "content": json.dumps({
+                        "result": result,
+                        "state": self.state.snapshot(include_world_memory=False),
+                    }),
                 })
             if acted and not advanced:
                 end_event = self.rules.check_end(self.state)
                 follow_up = [end_event] if end_event else self.rules.advance_to_player_turn(self.state)
                 events.extend(follow_up)
                 messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(follow_up)})
+                messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
                 advanced = True
             elif acted and advanced and not metadata_only:
                 break
+        if not tool_called:
+            return self._fallback_narration(events), events
         return self._narrate(messages, events), events
 
     def _narrate(self, messages, events):

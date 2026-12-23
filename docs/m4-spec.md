@@ -25,6 +25,10 @@ and the DM should retain useful NPC and world facts across turns.
 4. **Peaceful test start** — new games begin at `waystation`, a safe room with no
    monsters and no active combat. The existing map remains connected through it.
 5. **Robustness** — all M1/M2/M3 behavior and deterministic RNG tests remain intact.
+   Every player turn must call a rules tool; narration-only action replies are corrected
+   and then fall back without inventing state. Narrators receive the current engine state
+   after tools. `attempt` is check-only: off-map arrival, purchases, and rest require
+   dedicated state-changing rules tools in a later rules milestone.
 
 ## Architecture changes
 

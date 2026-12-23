@@ -103,7 +103,7 @@ class WorldMemoryTest(unittest.TestCase):
         self.assertNotIn("Dragon", [record["subject"] for record in context])
 
     def test_dm_receives_only_relevant_memory(self):
-        dm, state, llm = make_dm([], [narration("The guard listens.")])
+        dm, state, llm = make_dm([], [tool_call("get_state"), narration("The guard listens.")])
         state.remember("Guard", "Guard distrusts Ada", kind="npc")
         state.remember("Dragon", "Dragon hoards gold", kind="flag")
         dm.take_turn("Ask the guard about the gate")

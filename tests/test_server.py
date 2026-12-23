@@ -5,12 +5,12 @@ import urllib.request
 from http.server import HTTPServer
 
 from mistralko import server
-from mistralko.evals import make_dm, narration
+from mistralko.evals import make_dm, narration, tool_call
 
 
 class ServerTest(unittest.TestCase):
     def setUp(self):
-        dm, self.state, _ = make_dm([], [narration("Hello from the DM!")])
+        dm, self.state, _ = make_dm([], [tool_call("get_state"), narration("Hello from the DM!")])
         server.Handler.dm = dm
         self.httpd = HTTPServer(("127.0.0.1", 0), server.Handler)
         self.port = self.httpd.server_address[1]

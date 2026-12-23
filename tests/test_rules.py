@@ -141,7 +141,7 @@ class RulesTest(unittest.TestCase):
         state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
         rules = Rules(FixedRng([10, 18, 15, 3]))
         rules.start_combat(state, "ada")
-        dm = DM(state, rules, ScriptedLLM([narration("The skeleton lunges first.")]))
+        dm = DM(state, rules, ScriptedLLM([tool_call("get_state"), narration("The skeleton lunges first.")]))
         result = dm.take_turn("I ready my blade")
         self.assertEqual(state.character("ada")["hp"], 16)
         self.assertEqual(result["events"][0]["attacker"], "Skeleton")
@@ -162,7 +162,7 @@ class TurnLoopTest(unittest.TestCase):
     def test_empty_content_retries_then_narrates(self):
         dm, state, _ = make_dm(
             [],
-            [{"content": "", "tool_calls": []}, narration("Real narration")],
+            [{"content": "", "tool_calls": []}, tool_call("get_state"), narration("Real narration")],
         )
         result = dm.take_turn("hello")
         self.assertEqual(result["narration"], "Real narration")
@@ -196,7 +196,7 @@ class TurnLoopTest(unittest.TestCase):
         self.assertEqual(text, "You can't do that right now: no active combat.")
 
     def test_empty_history_narration_skipped(self):
-        dm, state, _ = make_dm([], [narration("Hello")])
+        dm, state, _ = make_dm([], [tool_call("get_state"), narration("Hello")])
         turn_id = state.start_turn("old empty turn")
         state.complete_turn(turn_id, "")
         dm.take_turn("hi")
@@ -206,12 +206,20 @@ class TurnLoopTest(unittest.TestCase):
         user_contents = [m["content"] for m in messages if m["role"] == "user"]
         self.assertNotIn("old empty turn", user_contents)
 
-    def test_plain_narration_without_tools(self):
-        dm, state, _ = make_dm([], [narration("You hesitate.")])
+    def test_plain_narration_after_state_read(self):
+        dm, state, _ = make_dm([], [tool_call("get_state"), narration("You hesitate.")])
         result = dm.take_turn("I wait")
         self.assertEqual(result["narration"], "You hesitate.")
-        self.assertEqual(result["events"], [])
+        self.assertEqual(len(result["events"]), 1)
         self.assertEqual(len(state.history()), 1)
+
+    def test_narration_only_action_is_not_accepted(self):
+        dm, state, _ = make_dm([], [narration("You travel to the city."), narration("You pay for a room.")])
+        result = dm.take_turn("I go to the city and pay for a room")
+        self.assertEqual(result["narration"], "The DM waits for your move. What do you do?")
+        self.assertEqual(result["events"], [])
+        self.assertEqual(state.character("ada")["room"], "gate-hall")
+        self.assertEqual(state.character("ada")["gold"], 0)
 
     def test_failed_turn_excluded_from_history_and_retry_works(self):
         dm, state, llm = make_dm([], [])
@@ -219,7 +227,7 @@ class TurnLoopTest(unittest.TestCase):
             dm.take_turn("I attack")
         self.assertEqual(ctx.exception.turn_id, 1)
         self.assertEqual(state.history(), [])
-        llm.responses.append(narration("Recovered."))
+        llm.responses.extend([tool_call("get_state"), narration("Recovered.")])
         result = dm.take_turn("I attack")
         self.assertEqual(result["narration"], "Recovered.")
         history = state.history()
@@ -288,7 +296,7 @@ class TurnLoopTest(unittest.TestCase):
         self.assertEqual(result["narration"], "That did not work.")
 
     def test_list_content_narration_is_stringified(self):
-        dm, state, _ = make_dm([], [{"content": [{"text": "Hi"}], "tool_calls": []}])
+        dm, state, _ = make_dm([], [tool_call("get_state"), {"content": [{"text": "Hi"}], "tool_calls": []}])
         result = dm.take_turn("hello")
         self.assertIsInstance(result["narration"], str)
 

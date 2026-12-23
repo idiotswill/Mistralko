@@ -93,7 +93,9 @@ In: generic `attempt` ability checks for free-form player actions, exploration t
 (`persuade`, `intimidate`, `deceive`, `investigate`, `perceive`), persistent NPC
 dispositions and world flags, selective memory retrieval, and a peaceful `waystation`
 starting location with no monsters or active combat. In combat, attempts use an action;
-outside combat they do not use combat action economy.
+outside combat they do not use combat action economy. Every turn requires a rules tool,
+and narrators receive current engine state; `attempt` is check-only, so off-map arrival,
+trading, and rest need dedicated state-changing tools in a later rules milestone.
 
 **Save migration:** existing saves keep their current progress. Use **New Game** after
 updating to start at the peaceful M4 location.

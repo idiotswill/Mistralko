@@ -120,6 +120,14 @@ class DM:
                 )
                 if self.pending_dice_purpose == "death_save" and not self.pending_calls:
                     self.pending_calls = [{"name": "wait", "args": {}}]
+                if event.get("pending_combat") and not self.pending_calls:
+                    self.pending_calls = [{"name": "begin_combat", "args": {}}]
+
+    def _has_dice_request(self, event):
+        return any(
+            item.get("event") == "dice_required" or item.get("dice_required")
+            for item in self._flatten_events([event])
+        )
 
     def _begin_if_needed(self):
         combat = self.state.combat()
@@ -232,13 +240,15 @@ class DM:
                     except Exception as e:
                         result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
+                self._track_dice_events([result])
                 if not result.get("refused"):
                     if name in ACTION_TOOLS:
                         action_used = True
                     if name not in METADATA_TOOLS:
                         metadata_only = False
-                        self.pending_dice_purpose = None
-                        self.pending_calls = []
+                        if not self._has_dice_request(result):
+                            self.pending_dice_purpose = None
+                            self.pending_calls = []
                     if name not in METADATA_TOOLS:
                         end_event = self.rules.check_end(self.state)
                         if name == "wait":
@@ -429,6 +439,8 @@ class DM:
                 lines.append(f"You use your {e.get('item')} and recover to {e.get('hp')} hp.")
             elif e.get("action") == "stand":
                 lines.append("You right yourself and end the Prone condition.")
+            elif e.get("action") == "combat_started":
+                lines.append("Combat begins.")
             elif e.get("event") == "dice_required":
                 dice_requests.append(e)
             elif e.get("event") == "victory":

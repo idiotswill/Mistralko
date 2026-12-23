@@ -128,6 +128,31 @@ class PlayerDiceTest(unittest.TestCase):
         self.assertTrue(result["events"][0]["hit"])
         self.assertEqual(state.monster("skel1")["hp"], 2)
 
+    def test_random_encounter_initiative_resumes_combat_start(self):
+        dm, state, llm = make_dm(
+            [1, 1], [tool_call("move", {"room": "gate-hall"}), narration("Dice needed.")]
+        )
+        state.set_combat(None)
+        state.db.execute("DELETE FROM monsters")
+        state.db.commit()
+        state.update_character("ada", room="waystation")
+        state.setup_map(
+            {"waystation": ["gate-hall"], "gate-hall": ["waystation"]},
+            ["waystation", "gate-hall"], "waystation",
+        )
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I move")
+        self.assertEqual(dm.pending_dice_purpose, "initiative")
+        self.assertEqual(dm.pending_calls[0]["name"], "begin_combat")
+        self.assertIsNone(state.combat())
+        dm.rules.rng = FixedRng([5])
+        llm.responses.append(narration("Combat started."))
+        result = dm.take_turn("initiative total 19")
+        self.assertIsNotNone(state.combat())
+        self.assertEqual(state.combat()["initiative"]["ada"], 19)
+        self.assertEqual(dm.pending_calls, [])
+        self.assertIsNone(dm.pending_dice_purpose)
+
     def test_pending_request_names_the_missing_roll(self):
         dm, state, _ = make_dm(
             [], [tool_call("attack", {"target_id": "skel1"}), narration("Dice needed.")]

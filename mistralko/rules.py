@@ -659,6 +659,14 @@ class Rules:
             },
         })
 
+    def begin_combat(self, state, pc_id):
+        self.start_combat(state, pc_id)
+        combat = state.combat()
+        combat["started"] = True
+        combat["turn_index"] = combat["order"].index(pc_id)
+        state.set_combat(combat)
+        return {"action": "combat_started", "combat": combat}
+
     def current_actor(self, state):
         combat = state.combat()
         if not combat or not combat.get("order"):
@@ -1265,17 +1273,14 @@ class Rules:
         combat = state.combat()
         if not combat or not combat["active"]:
             try:
-                self.start_combat(state, pc_id)
+                self.begin_combat(state, pc_id)
             except DiceError as e:
                 if not isinstance(e, DiceRequired):
                     self.clear_player_dice()
                 event["dice_required"] = e.purpose or "initiative"
                 event["reason"] = str(e)
+                event["pending_combat"] = True
                 return event
-            combat = state.combat()
-            combat["started"] = True
-            combat["turn_index"] = combat["order"].index(pc_id)
-            state.set_combat(combat)
             event["combat_started"] = True
         return event
 

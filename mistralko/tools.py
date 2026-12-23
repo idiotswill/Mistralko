@@ -385,6 +385,8 @@ def execute_tool(rules, state, actor_id, name, args):
         return {"action": "recall", "records": records}
     if name == "wait":
         return {"action": "wait"}
+    if name == "begin_combat":
+        return rules.begin_combat(state, actor_id)
     if name == "attack":
         target_id, error = _string_arg(args, "target_id")
         if error:

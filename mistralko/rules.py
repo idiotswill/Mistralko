@@ -20,7 +20,7 @@ class DiceRequired(DiceError):
         self.purpose = purpose
 
 
-PURPOSE_PATTERN = r"attack|damage|initiative|death(?:\s+save|_save)?|check|save"
+PURPOSE_PATTERN = r"attack(?:\s+roll)?|damage(?:\s+die)?|dmg(?:\s+die)?|initiative|death(?:\s+save|_save)?|check|save"
 MODE_PATTERN = r"face\s*\+\s*modifier|just\s+(?:the\s+)?dice|modified|final|faces?|totals?|dice|die|raw|natural|nat"
 VALUES_PATTERN = r"\d+(?:\s*(?:,| and |/)\s*\d+)*"
 
@@ -33,6 +33,10 @@ def _purpose(value):
         return "death_save"
     if value == "save":
         return "check"
+    if value in ("attackroll",):
+        return "attack"
+    if value in ("damage", "damagedie", "dmg", "dmgdie"):
+        return "damage"
     return value
 
 
@@ -55,6 +59,18 @@ def _mode(value, matched_text=""):
 def parse_dice_text(text):
     if not isinstance(text, str) or not text.strip():
         return []
+    if re.fullmatch(r"\s*\d+\s*", text):
+        return [{"purpose": None, "mode": None, "values": [int(text.strip())]}]
+    raw_total = re.search(
+        r"\b(?P<raw>\d+)\s+(?:raw|face)\s*/\s*(?P<total>\d+)\s+(?:total|final)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if raw_total:
+        return [{
+            "purpose": None, "mode": "total", "values": [int(raw_total.group("total"))],
+            "natural": int(raw_total.group("raw")),
+        }]
     both = re.search(
         r"\bboth\s+(?:(?P<mode>nat|natural|face|faces|total|totals|dice|die)\s+)?(?P<value>\d+)\b",
         text,
@@ -65,6 +81,14 @@ def parse_dice_text(text):
         spec = {"purpose": None, "mode": mode, "values": [int(both.group("value"))]}
         return [dict(spec), dict(spec)]
     patterns = [
+        re.compile(
+            r"\b(?P<prefix>nat|natural)\s+(?P<values>\d+)\s+(?P<purpose>attack(?:\s+roll)?)\b",
+            re.IGNORECASE,
+        ),
+        re.compile(
+            r"\b(?P<values>\d+)\s+(?P<purpose>dmg|damage)(?:\s+(?P<mode>die|dice|face|total))?\b",
+            re.IGNORECASE,
+        ),
         re.compile(
             rf"\b(?:(?P<purpose>{PURPOSE_PATTERN})\s+)?(?P<mode>{MODE_PATTERN})\s*[:=]?\s*(?P<values>{VALUES_PATTERN})",
             re.IGNORECASE,

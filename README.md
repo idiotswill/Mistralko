@@ -35,7 +35,9 @@ PC dice are physical. Type what you rolled in chat and label the result:
 `face 17` or `just the dice 17` for a raw die, `total 20` or `17 (face + modifier)`
 for a final total, `faces 4, 17` for advantage/disadvantage, and `damage face 6` for
 damage. You can label the purpose with `attack`, `damage`, `initiative`, `check`, or
-`death save`. For multiple requested rolls, `both nat 20` is also accepted. NPC dice
+`death save`. For multiple requested rolls, `both nat 20` is also accepted. You can write
+`19 raw / 19 total` for one roll with both representations, or `nat 20 attack roll, 6 dmg die`
+for an attack and its damage. Supplying the requested dice resumes the pending action. NPC dice
 remain engine-rolled.
 
 ## Play

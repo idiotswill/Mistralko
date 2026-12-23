@@ -70,13 +70,21 @@ class DM:
         self.llm = llm
         self.actor_id = actor_id
         self.pending_dice_purpose = None
+        self.pending_calls = []
+        self.resume_pending = False
         self.state.recover_stale_turns()
         combat = self.state.combat()
         if combat and "order" not in combat:
             self.state.set_combat(None)
 
     def take_turn(self, player_input):
-        if not self.pending_dice_purpose:
+        if (self.pending_calls or self.pending_dice_purpose) and re.search(
+            r"\b(cancel|never mind|new action)\b", player_input, re.IGNORECASE
+        ):
+            self.pending_calls = []
+            self.pending_dice_purpose = None
+            self.rules.clear_player_dice()
+        if not self.pending_calls and not self.pending_dice_purpose:
             self.rules.clear_player_dice()
         specs = parse_dice_text(player_input)
         if self.pending_dice_purpose:
@@ -84,6 +92,7 @@ class DM:
                 if not spec.get("purpose"):
                     spec["purpose"] = self.pending_dice_purpose
         self.rules.queue_player_dice(specs)
+        self.resume_pending = bool(specs and (self.pending_calls or self.pending_dice_purpose))
         turn_id = self.state.start_turn(player_input)
         try:
             initial_events = self._begin_if_needed()
@@ -100,7 +109,7 @@ class DM:
             self.state.fail_turn(turn_id, str(e))
             raise TurnFailed(turn_id, str(e))
         finally:
-            if not self.pending_dice_purpose:
+            if not self.pending_calls and not self.pending_dice_purpose:
                 self.rules.clear_player_dice()
 
     def _track_dice_events(self, events):
@@ -109,6 +118,8 @@ class DM:
                 self.pending_dice_purpose = (
                     event.get("purpose") or event.get("dice_required") or "dice"
                 )
+                if self.pending_dice_purpose == "death_save" and not self.pending_calls:
+                    self.pending_calls = [{"name": "wait", "args": {}}]
 
     def _begin_if_needed(self):
         combat = self.state.combat()
@@ -121,7 +132,29 @@ class DM:
             return events
         return []
 
+    def _take_pending_response(self):
+        if not self.pending_calls:
+            return None
+        calls = self.pending_calls
+        self.pending_calls = []
+        return {
+            "content": None,
+            "tool_calls": [
+                {"id": f"resume-{index}", "name": call["name"], "args": dict(call["args"])}
+                for index, call in enumerate(calls)
+            ],
+        }
+
     def _run_loop(self, player_input, initial_events):
+        if (self.pending_calls or self.pending_dice_purpose) and not self.resume_pending:
+            event = {
+                "event": "dice_required",
+                "purpose": self.pending_dice_purpose or "dice",
+                "reason": "waiting for player dice",
+            }
+            return self._fallback_narration([event]), [event]
+        pending_response = self._take_pending_response() if self.resume_pending else None
+        self.resume_pending = False
         messages = [
             {
                 "role": "system",
@@ -144,7 +177,8 @@ class DM:
         tool_called = False
         narration_retries = 0
         for _ in range(6):
-            response = self.llm.complete(messages, TOOL_SCHEMAS)
+            response = pending_response or self.llm.complete(messages, TOOL_SCHEMAS)
+            pending_response = None
             if not response["tool_calls"]:
                 text = _text(response["content"])
                 if tool_called:
@@ -165,9 +199,15 @@ class DM:
             messages.append(self._assistant_tool_message(response))
             metadata_only = True
             engine_update = False
-            for call in response["tool_calls"]:
+            dice_paused = False
+            for call_index, call in enumerate(response["tool_calls"]):
                 name = call["name"]
-                if advanced and name not in METADATA_TOOLS:
+                if dice_paused:
+                    result = {
+                        "refused": True, "reason": "waiting for player dice",
+                        "dice_required": self.pending_dice_purpose or "dice",
+                    }
+                elif advanced and name not in METADATA_TOOLS:
                     result = {"refused": True, "reason": "turn already ended"}
                 elif (
                     name in ACTION_TOOLS and action_used
@@ -187,6 +227,8 @@ class DM:
                             "dice_required": e.purpose or "dice",
                         }
                         self.pending_dice_purpose = result["dice_required"]
+                        self.pending_calls = response["tool_calls"][call_index:]
+                        dice_paused = True
                     except Exception as e:
                         result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
@@ -196,6 +238,7 @@ class DM:
                     if name not in METADATA_TOOLS:
                         metadata_only = False
                         self.pending_dice_purpose = None
+                        self.pending_calls = []
                     if name not in METADATA_TOOLS:
                         end_event = self.rules.check_end(self.state)
                         if name == "wait":
@@ -408,11 +451,18 @@ class DM:
                 lines.append(f"A monster closes in on you.")
             elif e.get("attacker"):
                 lines.append(f"{e.get('attacker')} attacks you: {'hit for ' + str(e.get('damage')) if e.get('hit') else 'miss'}.")
+        if not dice_requests and self.pending_dice_purpose:
+            dice_requests.append({"purpose": self.pending_dice_purpose})
         if dice_requests:
+            purposes = list(dict.fromkeys(
+                request.get("purpose") or request.get("dice_required") or "dice"
+                for request in dice_requests
+            ))
+            label = " and ".join(purpose.replace("_", " ") for purpose in purposes)
             lines.insert(
                 0,
-                "Dice needed: type what you physically rolled, labeled face/raw or total/final "
-                "(for example: face 17, total 20, or damage face 6).",
+                f"Dice needed for {label}: type what you physically rolled, labeled face/raw "
+                "or total/final (for example: face 17, total 20, or damage face 6).",
             )
         if reasons:
             lines.insert(0, "You can't do that right now: " + "; ".join(reasons) + ".")

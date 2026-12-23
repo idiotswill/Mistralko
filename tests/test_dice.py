@@ -25,6 +25,14 @@ class DiceParserTest(unittest.TestCase):
         self.assertEqual(parse_dice_text("natural 20")[0]["mode"], "face")
         self.assertEqual(len(parse_dice_text("both nat 20")), 2)
         self.assertTrue(all(spec["mode"] == "face" for spec in parse_dice_text("both nat 20")))
+        self.assertEqual(parse_dice_text("18")[0]["mode"], None)
+        raw_total = parse_dice_text("19 raw / 19 total")
+        self.assertEqual(len(raw_total), 1)
+        self.assertEqual(raw_total[0]["values"], [19])
+        self.assertEqual(raw_total[0]["natural"], 19)
+        attack_damage = parse_dice_text("nat 20 attack roll, 6 dmg die")
+        self.assertEqual([spec["purpose"] for spec in attack_damage], ["attack", "damage"])
+        self.assertTrue(all(spec["mode"] == "face" for spec in attack_damage))
 
     def test_unlabeled_values_keep_chat_order(self):
         specs = parse_dice_text("I punch; face 17; face 6")
@@ -87,6 +95,97 @@ class PlayerDiceTest(unittest.TestCase):
         self.assertTrue(all(not event.get("refused") for event in checks))
         self.assertEqual([event["skill"] for event in checks], ["stealth", "perception"])
         self.assertTrue(all(event["total"] == 20 for event in checks))
+
+    def test_pending_attack_resumes_without_another_tool_call(self):
+        dm, state, llm = make_dm(
+            [], [tool_call("attack", {"target_id": "skel1"}), narration("Dice needed.")]
+        )
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I punch")
+        llm.responses.append(narration("Attack resolved."))
+        result = dm.take_turn("nat 20 attack roll, 6 dmg die")
+        attack = result["events"][0]
+        self.assertTrue(attack["hit"])
+        self.assertEqual(attack["damage"], 8)
+        self.assertEqual(state.monster("skel1")["hp"], 2)
+        self.assertEqual(dm.pending_calls, [])
+        self.assertIsNone(dm.pending_dice_purpose)
+
+    def test_initiative_raw_total_pair_and_retry(self):
+        dm, state, llm = make_dm(
+            [5, 6], [tool_call("attack", {"target_id": "skel1"}), narration("Dice needed.")]
+        )
+        state.set_combat(None)
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I attack")
+        self.assertEqual(dm.pending_dice_purpose, "initiative")
+        llm.responses.append(narration("Initiative recorded; attack dice needed."))
+        dm.take_turn("19 raw / 19 total")
+        self.assertEqual(state.combat()["initiative"]["ada"], 19)
+        self.assertEqual(dm.pending_dice_purpose, "attack")
+        llm.responses.append(narration("Attack resolved."))
+        result = dm.take_turn("nat 20 attack roll, 6 dmg die")
+        self.assertTrue(result["events"][0]["hit"])
+        self.assertEqual(state.monster("skel1")["hp"], 2)
+
+    def test_pending_request_names_the_missing_roll(self):
+        dm, state, _ = make_dm(
+            [], [tool_call("attack", {"target_id": "skel1"}), narration("Dice needed.")]
+        )
+        state.set_combat(None)
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I attack")
+        result = dm.take_turn("what dice are you waiting for")
+        self.assertIn("initiative", result["narration"])
+
+    def test_pending_exploration_batch_resumes_in_order(self):
+        dm, state, llm = make_dm(
+            [],
+            [
+                tool_calls([
+                    ("attempt", {"description": "sneak", "ability": "dexterity", "skill": "stealth", "dc": 10}),
+                    ("attempt", {"description": "listen", "ability": "wisdom", "skill": "perception", "dc": 12}),
+                    ("move", {"room": "gate-hall"}),
+                ]),
+                narration("Dice needed."),
+            ],
+        )
+        state.set_combat(None)
+        state.update_character("ada", room="waystation")
+        state.setup_map(
+            {"waystation": ["gate-hall"], "gate-hall": ["waystation"]},
+            ["waystation", "gate-hall"], "waystation",
+        )
+        dm.rules.rng = FixedRng([20])
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I sneak and listen")
+        self.assertEqual(state.character("ada")["room"], "waystation")
+        self.assertEqual(len(dm.pending_calls), 3)
+        llm.responses.append(narration("Both checks and movement resolved."))
+        result = dm.take_turn("stealth face 12, perception face 15")
+        self.assertEqual(state.character("ada")["room"], "gate-hall")
+        checks = [event for event in result["events"] if event.get("action") == "attempt"]
+        self.assertEqual(len(checks), 2)
+        self.assertTrue(all(not event.get("refused") for event in checks))
+        self.assertTrue(any(event.get("action") == "move" for event in result["events"]))
+
+    def test_pending_death_save_resumes_with_wait(self):
+        def unconscious(state):
+            state.update_character("ada", hp=0, alive=True)
+            state.add_condition("ada", "Unconscious")
+
+        dm, state, llm = make_dm(
+            [10, 10], [tool_call("wait"), narration("Dice needed.")], setup=unconscious
+        )
+        dm.rules.enforce_player_dice = True
+        dm.take_turn("I wait")
+        self.assertEqual(dm.pending_dice_purpose, "death_save")
+        self.assertEqual(dm.pending_calls[0]["name"], "wait")
+        llm.responses.append(narration("Death save resolved."))
+        result = dm.take_turn("death save face 12")
+        self.assertTrue(state.character("ada")["death_successes"] == 1)
+        self.assertEqual(dm.pending_calls, [])
+        self.assertIsNone(dm.pending_dice_purpose)
 
     def test_total_check_does_not_add_modifier_again(self):
         state = GameState()

@@ -55,7 +55,10 @@ def reset_encounter(dm):
     try:
         db.backup(backup)
         try:
-            for table in ("turns", "characters", "monsters", "world_memory", "meta"):
+            for table in (
+                "turns", "characters", "monsters", "world_memory", "meta",
+                "events", "roll_requests", "knowledge_records", "usage_records",
+            ):
                 db.execute(f"DELETE FROM {table}")
             db.commit()
             setup_encounter(dm.state, dm.rules)

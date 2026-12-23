@@ -59,6 +59,36 @@ class GameState:
                 disposition INTEGER DEFAULT 0, tags TEXT DEFAULT '[]',
                 created_at REAL
             );
+            CREATE TABLE IF NOT EXISTS events(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, turn_id INTEGER,
+                action_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                payload TEXT NOT NULL, created_at REAL
+            );
+            CREATE TABLE IF NOT EXISTS roll_requests(
+                id TEXT PRIMARY KEY, turn_id INTEGER, participant_id TEXT NOT NULL,
+                purpose TEXT NOT NULL, mode TEXT, dice_values TEXT NOT NULL,
+                advantage INTEGER NOT NULL DEFAULT 0,
+                status TEXT NOT NULL DEFAULT 'pending', created_at REAL,
+                resolved_at REAL
+            );
+            CREATE TABLE IF NOT EXISTS knowledge_records(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL,
+                fact TEXT NOT NULL, source TEXT NOT NULL,
+                confidence REAL NOT NULL, visibility TEXT NOT NULL,
+                scope TEXT NOT NULL, pc_id TEXT, npc_id TEXT,
+                valid_turn INTEGER, created_at REAL
+            );
+            CREATE TABLE IF NOT EXISTS usage_records(
+                id INTEGER PRIMARY KEY AUTOINCREMENT, turn_id INTEGER,
+                model TEXT NOT NULL, calls INTEGER NOT NULL,
+                prompt_tokens INTEGER NOT NULL DEFAULT 0,
+                completion_tokens INTEGER NOT NULL DEFAULT 0,
+                cost_cp INTEGER NOT NULL DEFAULT 0, created_at REAL
+            );
+            CREATE INDEX IF NOT EXISTS events_turn_idx ON events(turn_id);
+            CREATE INDEX IF NOT EXISTS roll_requests_status_idx ON roll_requests(status);
+            CREATE INDEX IF NOT EXISTS knowledge_pc_idx ON knowledge_records(pc_id);
+            CREATE INDEX IF NOT EXISTS usage_turn_idx ON usage_records(turn_id);
             """
         )
         for table in ("characters", "monsters"):
@@ -87,6 +117,9 @@ class GameState:
         for name, definition in additions.items():
             if name not in cols:
                 self.db.execute(f"ALTER TABLE characters ADD COLUMN {name} {definition}")
+        self.db.execute(
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('contract_schema_version','1')"
+        )
         self.db.commit()
 
     def setup_map(self, graph, known_rooms, safe_room, time_minutes=540):
@@ -517,6 +550,143 @@ class GameState:
         )
         self.db.commit()
         return cur.rowcount
+
+    def contract_version(self):
+        return int(self._get_meta("contract_schema_version") or 1)
+
+    def record_event(self, turn_id, action_id, event_type, payload):
+        if not isinstance(action_id, str) or not action_id.strip():
+            raise ValueError("action_id must be a non-empty string")
+        if not isinstance(event_type, str) or not event_type.strip():
+            raise ValueError("event_type must be a non-empty string")
+        cur = self.db.execute(
+            "INSERT INTO events(turn_id,action_id,event_type,payload,created_at) "
+            "VALUES(?,?,?,?,?)",
+            (turn_id, action_id, event_type, json.dumps(payload, sort_keys=True), time.time()),
+        )
+        self.db.commit()
+        return cur.lastrowid
+
+    def events(self, turn_id=None):
+        if turn_id is None:
+            rows = self.db.execute("SELECT * FROM events ORDER BY id").fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT * FROM events WHERE turn_id=? ORDER BY id", (turn_id,)
+            ).fetchall()
+        result = []
+        for row in rows:
+            item = dict(row)
+            item["payload"] = json.loads(item["payload"])
+            result.append(item)
+        return result
+
+    def record_roll_request(
+        self, id, turn_id, participant_id, purpose, values, mode=None, advantage=0
+    ):
+        if not isinstance(id, str) or not id.strip():
+            raise ValueError("roll request id must be a non-empty string")
+        if not isinstance(participant_id, str) or not participant_id.strip():
+            raise ValueError("participant_id must be a non-empty string")
+        if not isinstance(purpose, str) or not purpose.strip():
+            raise ValueError("purpose must be a non-empty string")
+        if mode not in (None, "face", "total"):
+            raise ValueError("mode must be face, total, or None")
+        if isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1):
+            raise ValueError("advantage must be -1, 0, or 1")
+        if not isinstance(values, list) or not values or any(
+            isinstance(value, bool) or not isinstance(value, int) for value in values
+        ):
+            raise ValueError("values must be a non-empty list of integers")
+        self.db.execute(
+            "INSERT INTO roll_requests(id,turn_id,participant_id,purpose,mode,dice_values,advantage,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?)",
+            (id, turn_id, participant_id, purpose, mode, json.dumps(values), advantage, time.time()),
+        )
+        self.db.commit()
+        return id
+
+    def roll_request(self, id):
+        row = self.db.execute("SELECT * FROM roll_requests WHERE id=?", (id,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        result["values"] = json.loads(result.pop("dice_values"))
+        return result
+
+    def resolve_roll_request(self, id, status="resolved"):
+        if status not in ("pending", "resolved", "failed", "cancelled"):
+            raise ValueError("invalid roll request status")
+        resolved_at = None if status == "pending" else time.time()
+        self.db.execute(
+            "UPDATE roll_requests SET status=?, resolved_at=? WHERE id=?",
+            (status, resolved_at, id),
+        )
+        self.db.commit()
+        return self.roll_request(id)
+
+    def record_knowledge(
+        self, subject, fact, source, confidence, visibility, scope,
+        pc_id=None, npc_id=None, valid_turn=None,
+    ):
+        for value, label in ((subject, "subject"), (fact, "fact"), (source, "source")):
+            if not isinstance(value, str) or not value.strip():
+                raise ValueError(f"{label} must be a non-empty string")
+        if isinstance(confidence, bool) or not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+            raise ValueError("confidence must be between 0 and 1")
+        if visibility not in ("dm", "public", "pc", "npc"):
+            raise ValueError("invalid knowledge visibility")
+        if scope not in ("dm_truth", "public", "pc", "npc"):
+            raise ValueError("invalid knowledge scope")
+        self.db.execute(
+            "INSERT INTO knowledge_records(subject,fact,source,confidence,visibility,scope,pc_id,npc_id,valid_turn,created_at) "
+            "VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (subject, fact, source, confidence, visibility, scope, pc_id, npc_id, valid_turn, time.time()),
+        )
+        self.db.commit()
+
+    def knowledge_records(self, pc_id=None, visibility=None, scope=None, subject=None):
+        clauses = []
+        params = []
+        for column, value in (("pc_id", pc_id), ("visibility", visibility), ("scope", scope), ("subject", subject)):
+            if value is not None:
+                clauses.append(f"{column}=?")
+                params.append(value)
+        query = "SELECT * FROM knowledge_records"
+        if clauses:
+            query += " WHERE " + " AND ".join(clauses)
+        query += " ORDER BY id"
+        return [dict(row) for row in self.db.execute(query, params).fetchall()]
+
+    def record_usage(
+        self, turn_id, model, calls, prompt_tokens=0, completion_tokens=0, cost_cp=0
+    ):
+        if not isinstance(model, str) or not model.strip():
+            raise ValueError("model must be a non-empty string")
+        for value, label in ((calls, "calls"), (prompt_tokens, "prompt_tokens"), (completion_tokens, "completion_tokens"), (cost_cp, "cost_cp")):
+            if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+                raise ValueError(f"{label} must be a non-negative integer")
+        self.db.execute(
+            "INSERT INTO usage_records(turn_id,model,calls,prompt_tokens,completion_tokens,cost_cp,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            (turn_id, model, calls, prompt_tokens, completion_tokens, cost_cp, time.time()),
+        )
+        self.db.commit()
+
+    def usage_totals(self, turn_id=None):
+        if turn_id is None:
+            row = self.db.execute(
+                "SELECT COALESCE(SUM(calls),0) AS calls,COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,"
+                "COALESCE(SUM(completion_tokens),0) AS completion_tokens,COALESCE(SUM(cost_cp),0) AS cost_cp "
+                "FROM usage_records"
+            ).fetchone()
+        else:
+            row = self.db.execute(
+                "SELECT COALESCE(SUM(calls),0) AS calls,COALESCE(SUM(prompt_tokens),0) AS prompt_tokens,"
+                "COALESCE(SUM(completion_tokens),0) AS completion_tokens,COALESCE(SUM(cost_cp),0) AS cost_cp "
+                "FROM usage_records WHERE turn_id=?", (turn_id,)
+            ).fetchone()
+        return dict(row)
 
     def _set_meta(self, key, value):
         self.db.execute(

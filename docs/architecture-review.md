@@ -1,6 +1,6 @@
 # Mistralko Architecture Review
 
-Status: For approval. Feature work is paused pending this review.
+Status: Approved. Contract foundation increment complete; boundary refactor remains next.
 
 ## Purpose and source of truth
 
@@ -141,3 +141,11 @@ The current unit/eval pass is useful but insufficient for architecture approval.
 - Approve the target boundaries and recovery sequence above.
 - Confirm that the existing PR branch and legacy-save migration remain the delivery path.
 - Confirm that checks and contests will use a shared evidence/result pipeline rather than skill-specific narration patches.
+
+## Implementation checkpoint
+
+- Added `contract_schema_version = 1` and durable tables for events, roll requests, knowledge records, and usage records.
+- Added record and query APIs with validation, JSON payload handling, filtering, and usage totals.
+- Added legacy-save migration coverage and New Game cleanup for all new record tables.
+- Gameplay behavior is unchanged in this increment. Runtime event emission, durable pending-roll integration, knowledge routing, and boundary refactoring remain the next implementation steps.
+- Verification: **113 unit tests and 24/24 eval scenarios passed**.

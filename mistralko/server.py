@@ -1,5 +1,6 @@
 import json
 import os
+import sqlite3
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 from .dm import DM, TurnFailed
@@ -50,11 +51,22 @@ def create_dm(db_path="mistralko.db"):
 
 def reset_encounter(dm):
     db = dm.state.db
-    for table in ("turns", "characters", "monsters", "world_memory", "meta"):
-        db.execute(f"DELETE FROM {table}")
-    db.commit()
-    setup_encounter(dm.state, dm.rules)
-    return dm.state.snapshot()
+    backup = sqlite3.connect(":memory:")
+    try:
+        db.backup(backup)
+        try:
+            for table in ("turns", "characters", "monsters", "world_memory", "meta"):
+                db.execute(f"DELETE FROM {table}")
+            db.commit()
+            setup_encounter(dm.state, dm.rules)
+            snapshot = dm.state.snapshot()
+        except Exception:
+            backup.backup(db)
+            db.commit()
+            raise
+    finally:
+        backup.close()
+    return snapshot
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -83,7 +95,10 @@ class Handler(BaseHTTPRequestHandler):
             with open(os.path.join(WEB_DIR, "index.html"), encoding="utf-8") as f:
                 self._html(200, f.read())
         elif self.path == "/state":
-            self._json(200, self.dm.state.snapshot())
+            try:
+                self._json(200, self.dm.state.snapshot())
+            except Exception as e:
+                self._json(500, {"error": f"State unavailable: {e}"})
         else:
             self._json(404, {"error": "not found"})
 
@@ -99,7 +114,10 @@ class Handler(BaseHTTPRequestHandler):
             except TurnFailed as e:
                 self._json(502, {"error": e.error, "turn_id": e.turn_id, "retry": True})
         elif self.path == "/reset":
-            self._json(200, reset_encounter(self.dm))
+            try:
+                self._json(200, reset_encounter(self.dm))
+            except Exception as e:
+                self._json(500, {"error": f"Reset failed; previous game restored: {e}"})
         elif self.path == "/update":
             try:
                 count = update_package(REPO_ROOT)

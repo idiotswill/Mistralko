@@ -91,7 +91,10 @@ function formatTime(mins) {
 
 function renderState(s) {
   const el = document.getElementById('state');
-  if (!s) { el.innerHTML = '<p class="muted">No game.</p>'; return; }
+  if (!s || s.error || !Array.isArray(s.characters) || !Array.isArray(s.monsters)) {
+    el.textContent = s && s.error ? s.error : 'No game.';
+    return;
+  }
   let html = `<div class="card">🕒 ${formatTime(s.time || 540)} · 🗺️ ${(s.known_rooms || []).length} known places</div>`;
   for (const c of s.characters) {
     html += `<div class="card"><b>${c.name}</b> ${c.alive ? '' : '(dead)'}<br>HP ${c.hp}/${c.max_hp} · AC ${c.ac} · ${c.room} · ${c.gold ?? 0} gold`;
@@ -137,8 +140,12 @@ function renderState(s) {
 async function refreshState() {
   try {
     const r = await fetch('/state');
-    renderState(await r.json());
-  } catch (e) { /* server offline */ }
+    const data = await r.json();
+    if (!r.ok) { renderState(data); return; }
+    renderState(data);
+  } catch (e) {
+    document.getElementById('state').textContent = 'Game state unavailable. Check that Mistralko is running.';
+  }
 }
 
 function showError(err) {
@@ -196,11 +203,17 @@ document.getElementById('turn-form').addEventListener('submit', e => {
 
 document.getElementById('reset').addEventListener('click', async () => {
   if (!confirm('Start a new game? Current progress will be lost.')) return;
-  logEl.innerHTML = '';
   errorEl.innerHTML = '';
-  const r = await fetch('/reset', {method: 'POST'});
-  renderState(await r.json());
-  addMessage('dm', 'A new adventure begins. What do you do?');
+  try {
+    const r = await fetch('/reset', {method: 'POST'});
+    const data = await r.json();
+    if (!r.ok) { showError(data); return; }
+    logEl.innerHTML = '';
+    renderState(data);
+    addMessage('dm', 'A new adventure begins. What do you do?');
+  } catch (e) {
+    showError({error: 'Cannot reach the server. The previous game was not changed.'});
+  }
 });
 
 document.getElementById('update').addEventListener('click', async () => {

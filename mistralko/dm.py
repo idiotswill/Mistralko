@@ -133,6 +133,7 @@ class DM:
             tool_called = True
             messages.append(self._assistant_tool_message(response))
             metadata_only = True
+            engine_update = False
             for call in response["tool_calls"]:
                 name = call["name"]
                 if advanced and name not in METADATA_TOOLS:
@@ -164,8 +165,7 @@ class DM:
                             events.append(end_event)
                             advanced = True
                         if end_event or name == "wait":
-                            messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
-                            messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
+                            engine_update = True
                 messages.append({
                     "role": "tool",
                     "tool_call_id": call["id"],
@@ -174,6 +174,9 @@ class DM:
                         "state": self.state.snapshot(include_world_memory=False),
                     }),
                 })
+            if engine_update:
+                messages.append({"role": "user", "content": "ENGINE RESULT: " + json.dumps(events)})
+                messages.append({"role": "user", "content": "CURRENT STATE: " + json.dumps(self.state.snapshot(include_world_memory=False))})
             if advanced and not metadata_only:
                 break
         if not tool_called:

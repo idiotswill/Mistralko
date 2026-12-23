@@ -27,6 +27,22 @@ class CombatTurnRegressionTest(unittest.TestCase):
         )
         self.assertEqual(state.combat()["order"][state.combat()["turn_index"]], "ada")
 
+    def test_engine_updates_follow_all_tool_results(self):
+        dm, _, llm = make_dm(
+            [10, 10], [tool_call("wait"), narration("Monsters acted.")]
+        )
+        dm.take_turn("I wait")
+        messages = llm.calls[1]["messages"]
+        tool_indexes = [i for i, message in enumerate(messages) if message["role"] == "tool"]
+        self.assertTrue(tool_indexes)
+        for index in tool_indexes:
+            previous = messages[index - 1]
+            self.assertIn(previous["role"], ("assistant", "tool"))
+            if previous["role"] == "assistant":
+                self.assertTrue(previous.get("tool_calls"))
+        self.assertEqual(messages[tool_indexes[-1] + 1]["role"], "user")
+        self.assertTrue(messages[tool_indexes[-1] + 1]["content"].startswith("ENGINE RESULT"))
+
     def test_stand_spends_movement_without_ending_turn(self):
         def prone(state):
             state.add_condition("ada", "Prone")

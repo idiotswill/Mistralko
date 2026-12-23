@@ -24,6 +24,37 @@ def _memory_terms(text):
     ]
 
 
+def snapshot_diff(before, after):
+    before = before or {}
+    after = after or {}
+    diff = {}
+    for key in ("room_graph", "known_rooms", "safe_room", "time", "combat"):
+        if before.get(key) != after.get(key):
+            diff[key] = {"before": before.get(key), "after": after.get(key)}
+    for collection in ("characters", "monsters"):
+        old_rows = {row.get("id"): row for row in before.get(collection, [])}
+        new_rows = {row.get("id"): row for row in after.get(collection, [])}
+        changes = []
+        for entity_id in sorted(set(old_rows) | set(new_rows)):
+            old = old_rows.get(entity_id)
+            new = new_rows.get(entity_id)
+            if old == new:
+                continue
+            if old is None or new is None:
+                changes.append({"id": entity_id, "before": old, "after": new})
+                continue
+            fields = {
+                key: {"before": old.get(key), "after": new.get(key)}
+                for key in sorted(set(old) | set(new))
+                if old.get(key) != new.get(key)
+            }
+            if fields:
+                changes.append({"id": entity_id, "fields": fields})
+        if changes:
+            diff[collection] = changes
+    return diff
+
+
 class GameState:
     def __init__(self, path=":memory:"):
         self.db = sqlite3.connect(path, check_same_thread=False)
@@ -51,7 +82,9 @@ class GameState:
             CREATE TABLE IF NOT EXISTS meta(key TEXT PRIMARY KEY, value TEXT);
             CREATE TABLE IF NOT EXISTS turns(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, player_input TEXT,
-                narration TEXT, status TEXT, error TEXT, created_at REAL
+                narration TEXT, status TEXT, error TEXT, created_at REAL,
+                state_diff TEXT, pending_calls TEXT NOT NULL DEFAULT '[]',
+                pending_dice_purpose TEXT, resume_pending INTEGER NOT NULL DEFAULT 0
             );
             CREATE TABLE IF NOT EXISTS world_memory(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL,
@@ -62,14 +95,14 @@ class GameState:
             CREATE TABLE IF NOT EXISTS events(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, turn_id INTEGER,
                 action_id TEXT NOT NULL, event_type TEXT NOT NULL,
-                payload TEXT NOT NULL, created_at REAL
+                payload TEXT NOT NULL, state_diff TEXT, created_at REAL
             );
             CREATE TABLE IF NOT EXISTS roll_requests(
                 id TEXT PRIMARY KEY, turn_id INTEGER, participant_id TEXT NOT NULL,
                 purpose TEXT NOT NULL, mode TEXT, dice_values TEXT NOT NULL,
                 advantage INTEGER NOT NULL DEFAULT 0,
                 status TEXT NOT NULL DEFAULT 'pending', created_at REAL,
-                resolved_at REAL
+                resolved_at REAL, action_id TEXT, result TEXT
             );
             CREATE TABLE IF NOT EXISTS knowledge_records(
                 id INTEGER PRIMARY KEY AUTOINCREMENT, subject TEXT NOT NULL,
@@ -117,8 +150,26 @@ class GameState:
         for name, definition in additions.items():
             if name not in cols:
                 self.db.execute(f"ALTER TABLE characters ADD COLUMN {name} {definition}")
+        table_additions = {
+            "turns": {
+                "state_diff": "TEXT",
+                "pending_calls": "TEXT NOT NULL DEFAULT '[]'",
+                "pending_dice_purpose": "TEXT",
+                "resume_pending": "INTEGER NOT NULL DEFAULT 0",
+            },
+            "events": {"state_diff": "TEXT"},
+            "roll_requests": {"action_id": "TEXT", "result": "TEXT"},
+        }
+        for table, columns in table_additions.items():
+            existing = [r["name"] for r in self.db.execute(f"PRAGMA table_info({table})")]
+            for name, definition in columns.items():
+                if name not in existing:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {definition}")
         self.db.execute(
-            "INSERT OR IGNORE INTO meta(key,value) VALUES('contract_schema_version','1')"
+            "INSERT OR IGNORE INTO meta(key,value) VALUES('contract_schema_version','2')"
+        )
+        self.db.execute(
+            "UPDATE meta SET value='2' WHERE key='contract_schema_version' AND value<'2'"
         )
         self.db.commit()
 
@@ -511,19 +562,88 @@ class GameState:
             snapshot["world_memory"] = self.world_memory(limit=8)
         return snapshot
 
-    def start_turn(self, player_input):
+    def start_turn(
+        self, player_input, pending_calls=None, pending_dice_purpose=None,
+        resume_pending=False, state_diff=None,
+    ):
         cur = self.db.execute(
-            "INSERT INTO turns(player_input, status, created_at) VALUES(?,?,?)",
-            (player_input, "running", time.time()),
+            "INSERT INTO turns(player_input,status,created_at,state_diff,pending_calls,"
+            "pending_dice_purpose,resume_pending) VALUES(?,?,?,?,?,?,?)",
+            (
+                player_input, "running", time.time(),
+                json.dumps(state_diff, sort_keys=True) if state_diff is not None else None,
+                json.dumps(pending_calls or []), pending_dice_purpose, int(bool(resume_pending)),
+            ),
         )
         self.db.commit()
         return cur.lastrowid
 
-    def complete_turn(self, id, narration):
+    def turn(self, id):
+        row = self.db.execute("SELECT * FROM turns WHERE id=?", (id,)).fetchone()
+        if row is None:
+            return None
+        result = dict(row)
+        for key in ("state_diff", "pending_calls"):
+            if result.get(key):
+                result[key] = json.loads(result[key])
+        return result
+
+    def update_turn_progress(
+        self, id, pending_calls=None, pending_dice_purpose=None, resume_pending=None,
+        state_diff=None,
+    ):
+        fields = {}
+        if pending_calls is not None:
+            fields["pending_calls"] = json.dumps(pending_calls)
+        if pending_dice_purpose is not None:
+            fields["pending_dice_purpose"] = pending_dice_purpose
+        if resume_pending is not None:
+            fields["resume_pending"] = int(bool(resume_pending))
+        if state_diff is not None:
+            fields["state_diff"] = json.dumps(state_diff, sort_keys=True)
+        if fields:
+            sets = ",".join(f"{key}=?" for key in fields)
+            self.db.execute(
+                f"UPDATE turns SET {sets} WHERE id=?", (*fields.values(), id)
+            )
+            self.db.commit()
+
+    def complete_turn(self, id, narration, state_diff=None):
         self.db.execute(
-            "UPDATE turns SET status='completed', narration=? WHERE id=?", (narration, id)
+            "UPDATE turns SET status='completed',narration=?,state_diff=?,pending_calls='[]',"
+            "pending_dice_purpose=NULL,resume_pending=0 WHERE id=?",
+            (narration, json.dumps(state_diff, sort_keys=True) if state_diff is not None else None, id),
         )
         self.db.commit()
+
+    def pause_turn(self, id, narration, pending_calls, pending_dice_purpose, state_diff=None):
+        self.db.execute(
+            "UPDATE turns SET status='awaiting_dice',narration=?,state_diff=?,pending_calls=?,"
+            "pending_dice_purpose=?,resume_pending=0 WHERE id=?",
+            (
+                narration, json.dumps(state_diff, sort_keys=True) if state_diff is not None else None,
+                json.dumps(pending_calls), pending_dice_purpose, id,
+            ),
+        )
+        self.db.commit()
+
+    def resume_turn(self, id):
+        self.db.execute("UPDATE turns SET status='resumed' WHERE id=? AND status='awaiting_dice'", (id,))
+        self.db.commit()
+
+    def cancel_turn(self, id):
+        self.db.execute(
+            "UPDATE turns SET status='cancelled',pending_calls='[]',pending_dice_purpose=NULL,"
+            "resume_pending=0 WHERE id=?", (id,),
+        )
+        self.db.execute("UPDATE roll_requests SET status='cancelled',resolved_at=? WHERE turn_id=? AND status='pending'", (time.time(), id))
+        self.db.commit()
+
+    def latest_pending_turn(self):
+        row = self.db.execute(
+            "SELECT id FROM turns WHERE status='awaiting_dice' ORDER BY id DESC LIMIT 1"
+        ).fetchone()
+        return self.turn(row["id"]) if row else None
 
     def fail_turn(self, id, error):
         self.db.execute(
@@ -552,20 +672,35 @@ class GameState:
         return cur.rowcount
 
     def contract_version(self):
-        return int(self._get_meta("contract_schema_version") or 1)
+        return int(self._get_meta("contract_schema_version") or 2)
 
-    def record_event(self, turn_id, action_id, event_type, payload):
+    def record_event(self, turn_id, action_id, event_type, payload, state_diff=None):
         if not isinstance(action_id, str) or not action_id.strip():
             raise ValueError("action_id must be a non-empty string")
         if not isinstance(event_type, str) or not event_type.strip():
             raise ValueError("event_type must be a non-empty string")
         cur = self.db.execute(
-            "INSERT INTO events(turn_id,action_id,event_type,payload,created_at) "
-            "VALUES(?,?,?,?,?)",
-            (turn_id, action_id, event_type, json.dumps(payload, sort_keys=True), time.time()),
+            "INSERT INTO events(turn_id,action_id,event_type,payload,state_diff,created_at) "
+            "VALUES(?,?,?,?,?,?)",
+            (
+                turn_id, action_id, event_type, json.dumps(payload, sort_keys=True),
+                json.dumps(state_diff, sort_keys=True) if state_diff is not None else None,
+                time.time(),
+            ),
         )
         self.db.commit()
         return cur.lastrowid
+
+    def event_by_action_id(self, action_id):
+        row = self.db.execute(
+            "SELECT * FROM events WHERE action_id=? ORDER BY id DESC LIMIT 1", (action_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        item = dict(row)
+        item["payload"] = json.loads(item["payload"])
+        item["state_diff"] = json.loads(item["state_diff"]) if item.get("state_diff") else None
+        return item
 
     def events(self, turn_id=None):
         if turn_id is None:
@@ -578,11 +713,13 @@ class GameState:
         for row in rows:
             item = dict(row)
             item["payload"] = json.loads(item["payload"])
+            item["state_diff"] = json.loads(item["state_diff"]) if item.get("state_diff") else None
             result.append(item)
         return result
 
     def record_roll_request(
-        self, id, turn_id, participant_id, purpose, values, mode=None, advantage=0
+        self, id, turn_id, participant_id, purpose, values, mode=None, advantage=0,
+        action_id=None, result=None,
     ):
         if not isinstance(id, str) or not id.strip():
             raise ValueError("roll request id must be a non-empty string")
@@ -594,14 +731,17 @@ class GameState:
             raise ValueError("mode must be face, total, or None")
         if isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1):
             raise ValueError("advantage must be -1, 0, or 1")
-        if not isinstance(values, list) or not values or any(
+        if not isinstance(values, list) or any(
             isinstance(value, bool) or not isinstance(value, int) for value in values
         ):
-            raise ValueError("values must be a non-empty list of integers")
+            raise ValueError("values must be a list of integers")
         self.db.execute(
-            "INSERT INTO roll_requests(id,turn_id,participant_id,purpose,mode,dice_values,advantage,created_at) "
-            "VALUES(?,?,?,?,?,?,?,?)",
-            (id, turn_id, participant_id, purpose, mode, json.dumps(values), advantage, time.time()),
+            "INSERT INTO roll_requests(id,turn_id,participant_id,purpose,mode,dice_values,advantage,"
+            "created_at,action_id,result) VALUES(?,?,?,?,?,?,?,?,?,?)",
+            (
+                id, turn_id, participant_id, purpose, mode, json.dumps(values), advantage,
+                time.time(), action_id, json.dumps(result, sort_keys=True) if result is not None else None,
+            ),
         )
         self.db.commit()
         return id
@@ -612,16 +752,49 @@ class GameState:
             return None
         result = dict(row)
         result["values"] = json.loads(result.pop("dice_values"))
+        result["result"] = json.loads(result["result"]) if result.get("result") else None
         return result
 
-    def resolve_roll_request(self, id, status="resolved"):
+    def pending_roll_requests(self, participant_id=None):
+        if participant_id is None:
+            rows = self.db.execute(
+                "SELECT id FROM roll_requests WHERE status='pending' ORDER BY created_at,id"
+            ).fetchall()
+        else:
+            rows = self.db.execute(
+                "SELECT id FROM roll_requests WHERE status='pending' AND participant_id=? ORDER BY created_at,id",
+                (participant_id,),
+            ).fetchall()
+        return [self.roll_request(row["id"]) for row in rows]
+
+    def resolve_roll_request(
+        self, id, status="resolved", values=None, mode=None, advantage=None, result=None
+    ):
         if status not in ("pending", "resolved", "failed", "cancelled"):
             raise ValueError("invalid roll request status")
+        if values is not None and (
+            not isinstance(values, list)
+            or any(isinstance(value, bool) or not isinstance(value, int) for value in values)
+        ):
+            raise ValueError("values must be a list of integers")
+        if mode is not None and mode not in ("face", "total"):
+            raise ValueError("mode must be face, total, or None")
+        if advantage is not None and (
+            isinstance(advantage, bool) or not isinstance(advantage, int) or advantage not in (-1, 0, 1)
+        ):
+            raise ValueError("advantage must be -1, 0, or 1")
         resolved_at = None if status == "pending" else time.time()
-        self.db.execute(
-            "UPDATE roll_requests SET status=?, resolved_at=? WHERE id=?",
-            (status, resolved_at, id),
-        )
+        fields = {"status": status, "resolved_at": resolved_at}
+        if values is not None:
+            fields["dice_values"] = json.dumps(values)
+        if mode is not None:
+            fields["mode"] = mode
+        if advantage is not None:
+            fields["advantage"] = advantage
+        if result is not None:
+            fields["result"] = json.dumps(result, sort_keys=True)
+        sets = ",".join(f"{key}=?" for key in fields)
+        self.db.execute(f"UPDATE roll_requests SET {sets} WHERE id=?", (*fields.values(), id))
         self.db.commit()
         return self.roll_request(id)
 

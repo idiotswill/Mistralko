@@ -61,6 +61,8 @@ The host's Colab sketch is an offline setup step. Its output is normalized into 
 
 Write this contract and record open decisions. No engine behavior is considered complete until it maps to this goal.
 
+Implementation checkpoint: contract schema version 2 preserves legacy saves and durably records turn progress, ordered action events, state diffs, roll requests, knowledge records, and usage records. Pending dice can resume after a process restart. Separate adjudication, visibility-aware knowledge routing, full party flow, and hard cost controls remain incomplete.
+
 ### Phase 1: Rules and characters
 
 Import structured 2024 rules data and implement ability scores, proficiency, skills, checks, contests, characters, inventory, currency, and time. Preserve existing combat evals.

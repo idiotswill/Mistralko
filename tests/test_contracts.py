@@ -12,7 +12,7 @@ from mistralko.state import GameState
 class ContractSchemaTest(unittest.TestCase):
     def test_fresh_schema_and_record_round_trips(self):
         state = GameState()
-        self.assertEqual(state.contract_version(), 1)
+        self.assertEqual(state.contract_version(), 2)
         turn_id = state.start_turn("contract test")
         state.record_event(turn_id, "action-1", "check", {"total": 18})
         self.assertEqual(state.events(turn_id)[0]["payload"], {"total": 18})
@@ -66,13 +66,54 @@ class ContractSchemaTest(unittest.TestCase):
             db.close()
             state = GameState(path)
             self.assertEqual(state.character("ada")["gold"], 7)
-            self.assertEqual(state.contract_version(), 1)
+            self.assertEqual(state.contract_version(), 2)
             for table in ("events", "roll_requests", "knowledge_records", "usage_records"):
                 self.assertIsNotNone(
                     state.db.execute(
                         "SELECT name FROM sqlite_master WHERE type='table' AND name=?", (table,)
                     ).fetchone()
                 )
+        finally:
+            os.unlink(path)
+
+    def test_contract_v1_rows_survive_schema_upgrade(self):
+        handle, path = tempfile.mkstemp()
+        os.close(handle)
+        try:
+            db = sqlite3.connect(path)
+            db.executescript(
+                """
+                CREATE TABLE characters(id TEXT PRIMARY KEY, name TEXT, hp INTEGER,
+                    max_hp INTEGER, ac INTEGER, room TEXT, inventory TEXT, alive INTEGER,
+                    conditions TEXT DEFAULT '[]', gold INTEGER DEFAULT 0);
+                CREATE TABLE turns(id INTEGER PRIMARY KEY AUTOINCREMENT, player_input TEXT,
+                    narration TEXT, status TEXT, error TEXT, created_at REAL);
+                CREATE TABLE events(id INTEGER PRIMARY KEY AUTOINCREMENT, turn_id INTEGER,
+                    action_id TEXT NOT NULL, event_type TEXT NOT NULL,
+                    payload TEXT NOT NULL, created_at REAL);
+                CREATE TABLE roll_requests(id TEXT PRIMARY KEY, turn_id INTEGER,
+                    participant_id TEXT NOT NULL, purpose TEXT NOT NULL, mode TEXT,
+                    dice_values TEXT NOT NULL, advantage INTEGER NOT NULL DEFAULT 0,
+                    status TEXT NOT NULL DEFAULT 'pending', created_at REAL, resolved_at REAL);
+                CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);
+                INSERT INTO characters VALUES('ada','Ada',20,20,15,'waystation','["potion"]',1,'[]',7);
+                INSERT INTO turns(player_input,narration,status,created_at)
+                    VALUES('old','old narration','completed',1);
+                INSERT INTO events(turn_id,action_id,event_type,payload,created_at)
+                    VALUES(1,'old-action','check','{"total": 18}',1);
+                INSERT INTO roll_requests(id,turn_id,participant_id,purpose,dice_values,created_at)
+                    VALUES('old-roll',1,'ada','check','[18]',1);
+                INSERT INTO meta VALUES('contract_schema_version','1');
+                """
+            )
+            db.commit()
+            db.close()
+            state = GameState(path)
+            self.assertEqual(state.contract_version(), 2)
+            self.assertEqual(state.character("ada")["gold"], 7)
+            self.assertEqual(state.turn(1)["pending_calls"], [])
+            self.assertEqual(state.events(1)[0]["payload"], {"total": 18})
+            self.assertIsNone(state.roll_request("old-roll")["action_id"])
         finally:
             os.unlink(path)
 

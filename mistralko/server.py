@@ -50,6 +50,15 @@ def create_dm(db_path="mistralko.db"):
 
 
 def reset_encounter(dm):
+    pending_memory = None
+    if hasattr(dm, "pending_calls"):
+        pending_memory = (
+            dm.pending_calls, dm.pending_dice_purpose, dm.pending_turn_id, dm.resume_pending
+        )
+        dm.pending_calls = []
+        dm.pending_dice_purpose = None
+        dm.pending_turn_id = None
+        dm.resume_pending = False
     db = dm.state.db
     backup = sqlite3.connect(":memory:")
     try:
@@ -62,10 +71,17 @@ def reset_encounter(dm):
                 db.execute(f"DELETE FROM {table}")
             db.commit()
             setup_encounter(dm.state, dm.rules)
+            if pending_memory is not None:
+                dm.rules.clear_player_dice()
             snapshot = dm.state.snapshot()
         except Exception:
             backup.backup(db)
             db.commit()
+            if pending_memory is not None:
+                (
+                    dm.pending_calls, dm.pending_dice_purpose,
+                    dm.pending_turn_id, dm.resume_pending,
+                ) = pending_memory
             raise
     finally:
         backup.close()

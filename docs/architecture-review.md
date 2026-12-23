@@ -1,6 +1,6 @@
 # Mistralko Architecture Review
 
-Status: Approved. Contract foundation increment complete; boundary refactor remains next.
+Status: Approved. Contract foundation and runtime persistence increment complete; boundary refactor remains next.
 
 ## Purpose and source of truth
 
@@ -149,3 +149,7 @@ The current unit/eval pass is useful but insufficient for architecture approval.
 - Added legacy-save migration coverage and New Game cleanup for all new record tables.
 - Gameplay behavior is unchanged in this increment. Runtime event emission, durable pending-roll integration, knowledge routing, and boundary refactoring remain the next implementation steps.
 - Verification: **113 unit tests and 24/24 eval scenarios passed**.
+- Advanced `contract_schema_version` to **2** with backward-compatible migrations for turn progress, event state diffs, and roll-request action/result metadata.
+- The DM now records stable action IDs, durable engine/tool event records, and before/after state diffs. Dice pauses are saved as `awaiting_dice` turns with ordered pending calls; a fresh DM instance can recover and resume them from the same SQLite file.
+- Roll requests retain participant, purpose, action ID, supplied values/mode/advantage, status, and result metadata. New Game clears both durable and in-memory pending state.
+- Verification after runtime persistence: **118 unit tests and 24/24 eval scenarios passed**. Knowledge routing, separate adjudicator/narrator boundaries, and full HTTP retry idempotency remain prototype work.

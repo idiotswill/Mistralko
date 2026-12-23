@@ -5,6 +5,11 @@ SQLite game state, and a Mistral-powered Dungeon Master. New games start at a pe
 `waystation`; travel, exploration, roleplay, and combat are available from there.
 Pure Python 3.12 stdlib — no dependencies.
 
+## Project handoff
+
+See [LOCAL_PROJECT_WRITEUP.md](LOCAL_PROJECT_WRITEUP.md) for the full goal,
+implemented baseline, known limitations, and local Vibe Desktop setup and test steps.
+
 ## Architecture
 
 - `mistralko/state.py` — SQLite-backed game state: characters, monsters, combat, turns,

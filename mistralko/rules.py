@@ -55,6 +55,15 @@ def _mode(value, matched_text=""):
 def parse_dice_text(text):
     if not isinstance(text, str) or not text.strip():
         return []
+    both = re.search(
+        r"\bboth\s+(?:(?P<mode>nat|natural|face|faces|total|totals|dice|die)\s+)?(?P<value>\d+)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if both and not re.search(r"(?:and|,)\s*\d+", text, re.IGNORECASE):
+        mode = _mode(both.group("mode"), both.group("mode") or "") if both.group("mode") else None
+        spec = {"purpose": None, "mode": mode, "values": [int(both.group("value"))]}
+        return [dict(spec), dict(spec)]
     patterns = [
         re.compile(
             rf"\b(?:(?P<purpose>{PURPOSE_PATTERN})\s+)?(?P<mode>{MODE_PATTERN})\s*[:=]?\s*(?P<values>{VALUES_PATTERN})",

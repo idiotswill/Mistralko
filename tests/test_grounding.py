@@ -33,6 +33,22 @@ class GroundingRegressionTest(unittest.TestCase):
         text = dm._grounded_narration("You find 11 gold in the dry-well.", events)
         self.assertEqual(text, "You find 11 gold in the dry-well.")
 
+    def test_empty_recall_has_readable_fallback(self):
+        dm, _, _ = make_dm([], [])
+        text = dm._fallback_narration([{"action": "recall", "records": []}])
+        self.assertIn("no world-memory record", text)
+        self.assertNotIn("Recalled 0", text)
+
+    def test_raw_dice_debug_narration_is_replaced(self):
+        dm, _, _ = make_dm([], [])
+        events = [{
+            "action": "attempt", "description": "listen", "ability": "wisdom",
+            "dc": 12, "total": 20, "success": True, "dice_mode": "face", "rolls": [20],
+        }]
+        text = dm._grounded_narration("Player rolled a natural 20. face dice: [20]", events)
+        self.assertNotIn("face dice", text)
+        self.assertIn("check total 20", text)
+
     def test_unsupported_monster_turn_is_not_narrated(self):
         dm, state, _ = make_dm(
             [15, 4],

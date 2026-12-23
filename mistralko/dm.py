@@ -18,12 +18,14 @@ not move, pay, rest, or change inventory. PC dice are physical: never generate, 
 dice for a PC. Use only dice values supplied in the player's current or prior chat input. When
 the engine requests dice, ask the player to type the raw face(s) or final total and label face/raw
 or total/final, for example 'face 17', 'total 20', 'faces 4, 17', or 'damage face 6'.
-For an attack using a final total, the engine derives the natural face from the total and
+For multiple requested rolls, 'both nat 20' is accepted. For an attack using a final total, the engine derives the natural face from the total and
 attack bonus. If combat is starting, include an initiative face or total as well. NPC dice
 may be engine-rolled.
 Narrate only from engine results and the CURRENT
 STATE after tool calls; never claim a location, gold, item, HP, time, or combat change unless
-the engine state shows it. Rules and state changes happen ONLY through tool calls and engine
+the engine state shows it. For questions, answer plainly from engine results and state; if there
+is no record, say so directly. Never output raw tool JSON, engine-result labels, or dice debug text.
+Rules and state changes happen ONLY through tool calls and engine
 responses - never invent state changes in your narration. Never describe monster turns or round
 advancement unless the engine emitted those events; after an ordinary action, hand the turn back
 to the player unless wait was used. If a tool refuses an action, explain
@@ -167,7 +169,10 @@ class DM:
                 name = call["name"]
                 if advanced and name not in METADATA_TOOLS:
                     result = {"refused": True, "reason": "turn already ended"}
-                elif name in ACTION_TOOLS and action_used:
+                elif (
+                    name in ACTION_TOOLS and action_used
+                    and self.state.combat() and self.state.combat().get("active")
+                ):
                     result = {"refused": True, "reason": "one action per turn"}
                 else:
                     try:
@@ -234,6 +239,8 @@ class DM:
     def _unsupported_narration(self, text, events):
         flattened = list(self._flatten_events(events))
         lower = text.lower()
+        if re.search(r"\bplayer rolled\b|\bface dice:|\bengine result:|\bcurrent state:", lower):
+            return True
         if re.search(
             r"\b(no path|no road|closed loop|whole world|no hidden|no concealed|"
             r"no map|no rope|no key|no city|no merchant|no footprints|no loose stones)\b",
@@ -334,7 +341,8 @@ class DM:
                     outcome = "succeeds" if e.get("success") else "fails"
                     dice_note = ""
                     if e.get("dice_mode"):
-                        dice_note = f" ({e.get('dice_mode')} dice: {e.get('rolls')})"
+                        label = "raw faces" if e.get("dice_mode") == "face" else "final totals"
+                        dice_note = f" ({label}: {e.get('rolls')})"
                     lines.append(
                         f"{label}: {e.get('ability')} check total {e.get('total')} vs DC "
                         f"{e.get('dc')} — {outcome}.{dice_note}"
@@ -343,7 +351,12 @@ class DM:
                 record = e.get("record", {})
                 lines.append(f"Remembered {record.get('subject')}: {record.get('fact')}")
             elif e.get("action") == "recall":
-                lines.append(f"Recalled {len(e.get('records', []))} world-memory record(s).")
+                records = e.get("records", [])
+                if records:
+                    for record in records[:3]:
+                        lines.append(f"{record.get('subject')}: {record.get('fact')}")
+                else:
+                    lines.append("I have no world-memory record of that. What do you do?")
             elif e.get("action") in ("move", "flee"):
                 nested = list(self._flatten_events(e.get("opportunity_attacks", [])))
                 stopped = any(

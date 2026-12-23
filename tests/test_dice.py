@@ -2,7 +2,7 @@ import unittest
 from pathlib import Path
 
 from mistralko.dice import parse_dice_text
-from mistralko.evals import FixedRng, fresh_combat, make_dm, narration, tool_call
+from mistralko.evals import FixedRng, fresh_combat, make_dm, narration, tool_call, tool_calls
 from mistralko.rules import Rules
 from mistralko.state import GameState
 
@@ -23,6 +23,8 @@ class DiceParserTest(unittest.TestCase):
         self.assertEqual(parse_dice_text("17 (face + modifier)")[0]["mode"], "total")
         self.assertEqual(parse_dice_text("just the dice 17")[0]["mode"], "face")
         self.assertEqual(parse_dice_text("natural 20")[0]["mode"], "face")
+        self.assertEqual(len(parse_dice_text("both nat 20")), 2)
+        self.assertTrue(all(spec["mode"] == "face" for spec in parse_dice_text("both nat 20")))
 
     def test_unlabeled_values_keep_chat_order(self):
         specs = parse_dice_text("I punch; face 17; face 6")
@@ -65,6 +67,26 @@ class PlayerDiceTest(unittest.TestCase):
         self.assertEqual(missing["events"][0]["dice_required"], "check")
         result = dm.take_turn("face 13")
         self.assertEqual(result["events"][0]["total"], 13)
+
+    def test_two_exploration_checks_accept_both_nat_twenty(self):
+        dm, state, _ = make_dm(
+            [],
+            [
+                tool_calls([
+                    ("attempt", {"description": "sneak out", "ability": "dexterity", "skill": "stealth", "dc": 10}),
+                    ("attempt", {"description": "listen", "ability": "wisdom", "skill": "perception", "dc": 12}),
+                ]),
+                narration("Both checks resolved."),
+            ],
+        )
+        state.set_combat(None)
+        dm.rules.enforce_player_dice = True
+        result = dm.take_turn("I sneak out and listen; both nat 20")
+        checks = [event for event in result["events"] if event.get("action") == "attempt"]
+        self.assertEqual(len(checks), 2)
+        self.assertTrue(all(not event.get("refused") for event in checks))
+        self.assertEqual([event["skill"] for event in checks], ["stealth", "perception"])
+        self.assertTrue(all(event["total"] == 20 for event in checks))
 
     def test_total_check_does_not_add_modifier_again(self):
         state = GameState()

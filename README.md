@@ -11,9 +11,10 @@ Pure Python 3.12 stdlib — no dependencies.
   and persistent NPC/world memory with selective retrieval
 - `mistralko/rules.py` — deterministic rules engine: initiative and turn order,
   action economy (action / bonus action / reaction / movement), advantage and
-  disadvantage, saving throws, conditions (prone, poisoned, stunned), dice, attacks,
+  disadvantage, saving throws, conditions (prone, poisoned, stunned), attacks,
   damage, movement, opportunity attacks, items, generic ability checks, exploration,
   and victory/defeat
+- `mistralko/dice.py` — chat parsing and validation for player-supplied PC dice
 - `mistralko/srd_data.py` + `srd/` — legacy SRD 5.1 reference data plus the namespaced
   SRD 5.2.1 compatibility fallback; `srd_2024/` contains the versioned 2024 data pack.
   See `srd/ATTRIBUTION.md` and `srd_2024/ATTRIBUTION.md` (CC BY 4.0, Wizards of the Coast)
@@ -25,9 +26,15 @@ Pure Python 3.12 stdlib — no dependencies.
 - `mistralko/server.py` — loopback HTTP API on `127.0.0.1:8000`
 - `mistralko/evals.py` — offline eval suite with scripted model responses
 
-State changes happen ONLY through rules-engine tool calls. The LLM never mutates
-state in narration; engine refusals are fed back to the narrator so it can explain
-them instead of retconning around them.
+State changes happen ONLY through rules-engine tool calls. Narration is checked for
+unsupported state claims and falls back to engine-only results when necessary; engine
+refusals are fed back to the narrator so it can explain them instead of retconning.
+
+PC dice are physical. Type what you rolled in chat and label the result:
+`face 17` or `just the dice 17` for a raw die, `total 20` or `17 (face + modifier)`
+for a final total, `faces 4, 17` for advantage/disadvantage, and `damage face 6` for
+damage. You can label the purpose with `attack`, `damage`, `initiative`, `check`, or
+`death save`. NPC dice remain engine-rolled.
 
 ## Play
 
@@ -66,7 +73,7 @@ python3 -m mistralko.evals
 ```
 
 The eval suite covers: exact damage on hit, no damage on miss, flee provoking
-opportunity attacks, unknown-room refusal, death being final, inventory persistence
+opportunity attacks, unknown-room refusal, death saves, inventory persistence
 across turns, generic attempts, exploration checks, and selective world memory.
 
 ## Phase 1: rules and characters

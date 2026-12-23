@@ -31,7 +31,7 @@ The current application is a prototype. It is not the finished goal.
 ```text
 party input with optional speaker/pc_id entries
   → adjudicator selects ordered tool calls
-  → engine validates, rolls, and applies each action
+  → engine validates, applies player-supplied PC dice and NPC rolls, and applies each action
   → engine emits events, state diff, and knowledge gains
   → knowledge router updates per-PC memory and selects permitted context
   → narrator writes grounded prose labeled by speaker

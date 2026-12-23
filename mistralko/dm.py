@@ -1,5 +1,7 @@
 import json
+import re
 
+from .dice import DiceError, DiceRequired, parse_dice_text
 from .tools import TOOL_SCHEMAS, execute_tool
 
 SYSTEM_PROMPT = """You are the Dungeon Master for a text-based tabletop adventure game (D&D 5e compatible).
@@ -12,7 +14,14 @@ and retrieve relevant memories with recall. After meaningful NPC or world events
 to preserve a disposition, quest, or flag. Call wait when you are done acting or want to end
 your turn without acting. Every player turn must call at least one rules tool, including
 get_state or wait for questions or no mechanical action. attempt only rolls a check; it does
-not move, pay, rest, or change inventory. Narrate only from engine results and the CURRENT
+not move, pay, rest, or change inventory. PC dice are physical: never generate, infer, or claim
+dice for a PC. Use only dice values supplied in the player's current or prior chat input. When
+the engine requests dice, ask the player to type the raw face(s) or final total and label face/raw
+or total/final, for example 'face 17', 'total 20', 'faces 4, 17', or 'damage face 6'.
+For an attack using a final total, the engine derives the natural face from the total and
+attack bonus. If combat is starting, include an initiative face or total as well. NPC dice
+may be engine-rolled.
+Narrate only from engine results and the CURRENT
 STATE after tool calls; never claim a location, gold, item, HP, time, or combat change unless
 the engine state shows it. Rules and state changes happen ONLY through tool calls and engine
 responses - never invent state changes in your narration. Never describe monster turns or round
@@ -58,15 +67,25 @@ class DM:
         self.rules = rules
         self.llm = llm
         self.actor_id = actor_id
+        self.pending_dice_purpose = None
         self.state.recover_stale_turns()
         combat = self.state.combat()
         if combat and "order" not in combat:
             self.state.set_combat(None)
 
     def take_turn(self, player_input):
+        if not self.pending_dice_purpose:
+            self.rules.clear_player_dice()
+        specs = parse_dice_text(player_input)
+        if self.pending_dice_purpose:
+            for spec in specs:
+                if not spec.get("purpose"):
+                    spec["purpose"] = self.pending_dice_purpose
+        self.rules.queue_player_dice(specs)
         turn_id = self.state.start_turn(player_input)
         try:
             initial_events = self._begin_if_needed()
+            self._track_dice_events(initial_events)
             narration, events = self._run_loop(player_input, initial_events)
             self.state.complete_turn(turn_id, narration)
             return {
@@ -78,6 +97,16 @@ class DM:
         except Exception as e:
             self.state.fail_turn(turn_id, str(e))
             raise TurnFailed(turn_id, str(e))
+        finally:
+            if not self.pending_dice_purpose:
+                self.rules.clear_player_dice()
+
+    def _track_dice_events(self, events):
+        for event in self._flatten_events(events):
+            if event.get("event") == "dice_required" or event.get("dice_required"):
+                self.pending_dice_purpose = (
+                    event.get("purpose") or event.get("dice_required") or "dice"
+                )
 
     def _begin_if_needed(self):
         combat = self.state.combat()
@@ -118,7 +147,7 @@ class DM:
                 text = _text(response["content"])
                 if tool_called:
                     if text.strip():
-                        return text, events
+                        return self._grounded_narration(text, events), events
                     return self._narrate(messages, events), events
                 narration_retries += 1
                 if narration_retries >= 2:
@@ -145,6 +174,14 @@ class DM:
                         result = execute_tool(
                             self.rules, self.state, self.actor_id, name, call["args"]
                         )
+                    except DiceError as e:
+                        if not isinstance(e, DiceRequired):
+                            self.rules.clear_player_dice()
+                        result = {
+                            "refused": True, "reason": str(e),
+                            "dice_required": e.purpose or "dice",
+                        }
+                        self.pending_dice_purpose = result["dice_required"]
                     except Exception as e:
                         result = {"refused": True, "reason": f"engine error: {e}"}
                 events.append(result)
@@ -153,13 +190,16 @@ class DM:
                         action_used = True
                     if name not in METADATA_TOOLS:
                         metadata_only = False
+                        self.pending_dice_purpose = None
                     if name not in METADATA_TOOLS:
                         end_event = self.rules.check_end(self.state)
                         if name == "wait":
                             if end_event:
                                 events.append(end_event)
                             else:
-                                events.extend(self.rules.advance_to_player_turn(self.state))
+                                follow_up = self.rules.advance_to_player_turn(self.state)
+                                events.extend(follow_up)
+                                self._track_dice_events(follow_up)
                             advanced = True
                         elif end_event:
                             events.append(end_event)
@@ -183,12 +223,81 @@ class DM:
             return self._fallback_narration(events), events
         return self._narrate(messages, events), events
 
+    def _flatten_events(self, events):
+        for event in events:
+            yield event
+            for key in ("events", "opportunity_attacks", "targets", "participants"):
+                nested = event.get(key)
+                if isinstance(nested, list):
+                    yield from self._flatten_events(nested)
+
+    def _unsupported_narration(self, text, events):
+        flattened = list(self._flatten_events(events))
+        lower = text.lower()
+        if re.search(
+            r"\b(no path|no road|closed loop|whole world|no hidden|no concealed|"
+            r"no map|no rope|no key|no city|no merchant|no footprints|no loose stones)\b",
+            lower,
+        ):
+            return True
+        moved = any(
+            event.get("action") in ("move", "flee") and not event.get("refused")
+            for event in flattened
+        )
+        if re.search(
+            r"\byou(?:'re| are)? now (?:in|at)\b|"
+            r"\byou (?:move|moved|slip|slid|travel|travelled|enter|entered|go|went|walk|walked|step|stepped)\b",
+            lower,
+        ) and not moved:
+            return True
+        changed_inventory = any(
+            event.get("action") in ("purchase", "sale", "equip", "loot", "use_item")
+            or event.get("event") == "discovery"
+            for event in flattened
+        )
+        if re.search(
+            r"\byou (?:take|took|loot|looted|found|picked up|acquired|equip|equipped|buy|bought|purchase|purchased)\b|"
+            r"\b(?:gold|coins?|items?|inventory) (?:now|increased|added)\b",
+            lower,
+        ) and not changed_inventory:
+            return True
+        monster_attacked = any(
+            event.get("attacker") and event.get("attacker") != "Ada"
+            for event in flattened
+        )
+        if re.search(
+            r"\b(wolf|bandit|rat|skeleton|monster|enemy)\b[^.!?]*\b(attacks?|hits?|misses?|lunges?|slashes?|bites?)\b",
+            lower,
+        ) and not monster_attacked:
+            return True
+        combat_event = any(
+            event.get("event") in ("encounter", "victory", "defeat", "death_save", "stable")
+            or event.get("action") in ("attack", "offhand_attack", "cast_spell", "wait")
+            or event.get("combat_started")
+            for event in flattened
+        )
+        if re.search(r"\b(combat begins|initiative|round \d+)\b", lower) and not combat_event:
+            return True
+        damage_event = any(
+            event.get("attacker") or event.get("action") in ("attack", "offhand_attack", "cast_spell")
+            or event.get("event") in ("victory", "defeat", "death_save", "stable")
+            for event in flattened
+        )
+        if re.search(r"\b(damage|dead|death|victory|killed)\b", lower) and not damage_event:
+            return True
+        return False
+
+    def _grounded_narration(self, text, events):
+        if self._unsupported_narration(text, events):
+            return self._fallback_narration(events)
+        return text
+
     def _narrate(self, messages, events):
         for _ in range(3):
             response = self.llm.complete(messages)
             text = _text(response["content"])
             if text.strip():
-                return text
+                return self._grounded_narration(text, events)
             messages = messages + [{
                 "role": "user",
                 "content": "Narrate what happens in character now. Describe the dice results and every engine event.",
@@ -198,8 +307,12 @@ class DM:
     def _fallback_narration(self, events):
         reasons = []
         lines = []
+        dice_requests = []
         for e in events:
             if e.get("refused"):
+                if e.get("dice_required"):
+                    dice_requests.append(e)
+                    continue
                 reason = e.get("reason", "That did not work.")
                 if reason not in reasons:
                     reasons.append(reason)
@@ -219,9 +332,12 @@ class DM:
                     lines.append(f"{label}: automatic success.")
                 else:
                     outcome = "succeeds" if e.get("success") else "fails"
+                    dice_note = ""
+                    if e.get("dice_mode"):
+                        dice_note = f" ({e.get('dice_mode')} dice: {e.get('rolls')})"
                     lines.append(
-                        f"{label}: {e.get('ability')} check {e.get('roll')} vs DC "
-                        f"{e.get('dc')} — {outcome}."
+                        f"{label}: {e.get('ability')} check total {e.get('total')} vs DC "
+                        f"{e.get('dc')} — {outcome}.{dice_note}"
                     )
             elif e.get("action") == "remember":
                 record = e.get("record", {})
@@ -229,11 +345,36 @@ class DM:
             elif e.get("action") == "recall":
                 lines.append(f"Recalled {len(e.get('records', []))} world-memory record(s).")
             elif e.get("action") in ("move", "flee"):
-                lines.append(f"You move to {e.get('room')}.")
+                nested = list(self._flatten_events(e.get("opportunity_attacks", [])))
+                stopped = any(
+                    event.get("event") in ("unconscious", "defeat") for event in nested
+                )
+                lines.append(
+                    f"You remain in {e.get('room')}." if stopped else f"You move to {e.get('room')}."
+                )
+                for attack in nested:
+                    if attack.get("attacker"):
+                        lines.append(
+                            f"{attack.get('attacker')} attacks you: "
+                            f"{'hit for ' + str(attack.get('damage')) if attack.get('hit') else 'miss'}."
+                        )
+                    elif attack.get("event") == "unconscious":
+                        lines.append("You fall unconscious at 0 HP.")
+                    elif attack.get("event") == "defeat":
+                        lines.append("You are dead. Defeat.")
+                for event in self._flatten_events(e.get("events", [])):
+                    if event.get("event") == "discovery":
+                        lines.append(f"You find {event.get('gold')} gold in {event.get('room')}.")
+                    elif event.get("event") == "encounter":
+                        lines.append(f"A {event.get('monster')} appears in {event.get('room')}.")
+                    elif event.get("event") == "dice_required":
+                        dice_requests.append(event)
             elif e.get("action") == "use_item":
                 lines.append(f"You use your {e.get('item')} and recover to {e.get('hp')} hp.")
             elif e.get("action") == "stand":
                 lines.append("You right yourself and end the Prone condition.")
+            elif e.get("event") == "dice_required":
+                dice_requests.append(e)
             elif e.get("event") == "victory":
                 lines.append("The last enemy falls. Victory!")
             elif e.get("event") == "death_save":
@@ -254,6 +395,12 @@ class DM:
                 lines.append(f"A monster closes in on you.")
             elif e.get("attacker"):
                 lines.append(f"{e.get('attacker')} attacks you: {'hit for ' + str(e.get('damage')) if e.get('hit') else 'miss'}.")
+        if dice_requests:
+            lines.insert(
+                0,
+                "Dice needed: type what you physically rolled, labeled face/raw or total/final "
+                "(for example: face 17, total 20, or damage face 6).",
+            )
         if reasons:
             lines.insert(0, "You can't do that right now: " + "; ".join(reasons) + ".")
         return " ".join(lines) or "The DM waits for your move. What do you do?"

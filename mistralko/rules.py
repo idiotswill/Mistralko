@@ -1,6 +1,7 @@
 import random
 
 from . import srd_data as srd2024
+from .dice import DiceError, DiceRequired, normalize_dice
 
 
 def refuse(reason):
@@ -26,8 +27,73 @@ EXPLORATION_ACTIONS = {
 
 
 class Rules:
-    def __init__(self, rng=None):
+    def __init__(self, rng=None, enforce_player_dice=False):
         self.rng = rng or random.Random()
+        self.enforce_player_dice = enforce_player_dice
+        self.player_dice = []
+
+    def queue_player_dice(self, specs):
+        self.player_dice.extend(specs)
+
+    def clear_player_dice(self):
+        self.player_dice.clear()
+
+    def _dice_index(self, purpose, sides=20, count=1, advantage=0, exclude=None):
+        exclude = exclude or set()
+        expected = count * (2 if sides == 20 and advantage else 1)
+
+        def compatible(spec):
+            values = spec.get("values")
+            if not isinstance(values, list) or len(values) != expected:
+                return False
+            if spec.get("mode") == "face" and any(
+                not isinstance(value, int) or value < 1 or value > sides for value in values
+            ):
+                return False
+            return True
+
+        for index, spec in enumerate(self.player_dice):
+            if index not in exclude and spec.get("purpose") == purpose and compatible(spec):
+                return index
+        for index, spec in enumerate(self.player_dice):
+            if index not in exclude and not spec.get("purpose") and compatible(spec):
+                return index
+        return None
+
+    def _take_player_dice(self, purpose, sides=20, count=1, advantage=0):
+        index = self._dice_index(purpose, sides=sides, count=count, advantage=advantage)
+        if index is None:
+            if self.enforce_player_dice:
+                raise DiceRequired(purpose)
+            return None
+        spec = self.player_dice.pop(index)
+        return normalize_dice(spec, purpose, sides=sides, count=count, advantage=advantage)
+
+    def _peek_player_dice(self, purpose, sides=20, count=1, advantage=0, exclude=None, attack_bonus=None):
+        index = self._dice_index(
+            purpose, sides=sides, count=count, advantage=advantage, exclude=exclude
+        )
+        if index is None:
+            if self.enforce_player_dice:
+                raise DiceRequired(purpose)
+            return None
+        normalized = normalize_dice(
+            self.player_dice[index], purpose, sides=sides, count=count, advantage=advantage
+        )
+        if purpose == "attack" and normalized["mode"] == "total":
+            computed_natural = normalized["roll"] - attack_bonus if attack_bonus is not None else None
+            if normalized["natural"] is None:
+                normalized["natural"] = computed_natural
+            if (
+                normalized["natural"] is None
+                or not 1 <= normalized["natural"] <= 20
+                or (computed_natural is not None and normalized["natural"] != computed_natural)
+            ):
+                raise DiceError(
+                    "attack total must equal the natural face plus the attack bonus",
+                    "attack",
+                )
+        return normalized
 
     def roll(self, sides, count=1):
         return sum(self.rng.randint(1, sides) for _ in range(count))
@@ -41,18 +107,80 @@ class Rules:
 
     def resolve_attack(
         self, attacker, target, attack_bonus, damage_sides, damage_bonus,
-        advantage=0, damage_count=1,
+        advantage=0, damage_count=1, player_controlled=False,
     ):
-        attack_roll, rolls = self.roll_d20(advantage)
-        total = attack_roll + attack_bonus
-        hit = attack_roll == 20 or (attack_roll != 1 and total >= target["ac"])
+        preview_hit = None
+        if player_controlled:
+            attack_index = self._dice_index("attack", advantage=advantage)
+            preview = self._peek_player_dice(
+                "attack", advantage=advantage, attack_bonus=attack_bonus
+            )
+            if preview is not None:
+                if preview["mode"] == "total":
+                    preview_natural = preview["roll"] - attack_bonus
+                    preview_total = preview["roll"]
+                else:
+                    preview_natural = preview["roll"]
+                    preview_total = preview_natural + attack_bonus
+                preview_hit = (
+                    preview_natural == 20
+                    or (preview_natural != 1 and preview_total >= target["ac"])
+                )
+                if preview_hit:
+                    self._peek_player_dice(
+                        "damage", sides=damage_sides, count=damage_count,
+                        exclude={attack_index} if attack_index is not None else set(),
+                    )
+        dice = self._take_player_dice(
+            "attack", advantage=advantage
+        ) if player_controlled else None
+        damage_dice = self._take_player_dice(
+            "damage", sides=damage_sides, count=damage_count
+        ) if player_controlled and preview_hit is not False else None
+        if dice is None:
+            attack_roll, rolls = self.roll_d20(advantage)
+            dice_mode = None
+            natural = attack_roll
+            total = attack_roll + attack_bonus
+        else:
+            attack_roll = dice["roll"]
+            rolls = dice["rolls"]
+            dice_mode = dice["mode"]
+            natural = dice["natural"]
+            if dice_mode == "total":
+                computed_natural = attack_roll - attack_bonus
+                if natural is not None and natural != computed_natural:
+                    raise DiceError(
+                        "attack total must equal the natural face plus the attack bonus",
+                        "attack",
+                    )
+                if not 1 <= computed_natural <= 20:
+                    raise DiceError(
+                        "attack total is outside the possible d20 range for this attack bonus",
+                        "attack",
+                    )
+                natural = computed_natural
+                total = attack_roll
+            else:
+                total = attack_roll + attack_bonus
+                natural = attack_roll
+        hit = natural == 20 or (natural != 1 and total >= target["ac"])
         result = {
-            "attacker": attacker, "target": target["id"], "attack_roll": attack_roll,
-            "rolls": rolls, "advantage": advantage, "total": total, "hit": hit,
+            "attacker": attacker, "target": target["id"], "attack_roll": natural,
+            "dice_roll": attack_roll, "dice_mode": dice_mode, "rolls": rolls,
+            "natural": natural, "advantage": advantage, "total": total, "hit": hit,
         }
         if hit:
-            result["damage"] = self.roll(damage_sides, damage_count) + damage_bonus
-            result["critical"] = attack_roll == 20
+            if damage_dice is None and player_controlled and self.enforce_player_dice:
+                raise DiceRequired("damage")
+            if damage_dice is None:
+                damage = self.roll(damage_sides, damage_count) + damage_bonus
+            elif damage_dice["mode"] == "face":
+                damage = damage_dice["roll"] + damage_bonus
+            else:
+                damage = damage_dice["roll"]
+            result["damage"] = max(0, damage)
+            result["critical"] = natural == 20
         return result
 
     def saving_throw(self, target, ability, dc):
@@ -66,11 +194,23 @@ class Rules:
             modifier = srd2024.ability_modifier(target["abilities"].get(ability, 10))
             if ability in target.get("proficiencies", {}).get("saves", []):
                 proficiency = srd2024.proficiency_bonus(target.get("level", 1))
-        roll, rolls = self.roll_d20()
-        total = roll + modifier + proficiency
+        player_controlled = "max_hp" in target and "inventory" in target
+        dice = self._take_player_dice("check") if player_controlled else None
+        if dice is None:
+            roll, rolls = self.roll_d20()
+            total = roll + modifier + proficiency
+            dice_mode = None
+            natural = roll
+        else:
+            roll = dice["roll"]
+            rolls = dice["rolls"]
+            dice_mode = dice["mode"]
+            natural = dice["natural"]
+            total = roll if dice_mode == "total" else roll + modifier + proficiency
         return {
             "target": target["id"], "ability": ability, "dc": dc,
-            "save_roll": roll, "rolls": rolls, "total": total,
+            "save_roll": natural, "dice_roll": roll, "dice_mode": dice_mode,
+            "rolls": rolls, "total": total,
             "ability_modifier": modifier, "proficiency_bonus": proficiency,
             "success": total >= dc,
         }
@@ -102,7 +242,7 @@ class Rules:
             "bonus": bonus, "auto_success": auto_success,
         }
 
-    def _check_from_sheet(self, sheet, request):
+    def _check_from_sheet(self, sheet, request, player_controlled=False):
         ability = request["ability"]
         skill = request["skill"]
         tool = request["tool"]
@@ -127,9 +267,23 @@ class Rules:
         )
         if request["auto_success"]:
             roll, rolls, total, success = None, [], None, True
+            dice_mode = None
+            natural = None
         else:
-            roll, rolls = self.roll_d20(advantage)
-            total = roll + modifier + proficiency + request["bonus"]
+            dice = self._take_player_dice(
+                "check", advantage=advantage
+            ) if player_controlled else None
+            if dice is None:
+                roll, rolls = self.roll_d20(advantage)
+                total = roll + modifier + proficiency + request["bonus"]
+                dice_mode = None
+                natural = roll
+            else:
+                roll = dice["roll"]
+                rolls = dice["rolls"]
+                dice_mode = dice["mode"]
+                natural = dice["natural"]
+                total = roll if dice_mode == "total" else roll + modifier + proficiency + request["bonus"]
             success = total >= request["dc"]
         return {
             "ability": ability, "skill": skill, "tool": tool, "dc": request["dc"],
@@ -137,6 +291,7 @@ class Rules:
             "bonus": request["bonus"], "advantage": advantage,
             "proficient": skill_proficient or tool_proficient,
             "roll": roll, "rolls": rolls, "total": total,
+            "dice_roll": roll, "dice_mode": dice_mode, "natural": natural,
             "success": success, "auto_success": request["auto_success"],
         }
 
@@ -151,7 +306,7 @@ class Rules:
         error = self._character_can_act(actor)
         if error:
             return error
-        result = self._check_from_sheet(actor, request)
+        result = self._check_from_sheet(actor, request, player_controlled=True)
         return {"action": "ability_check", "actor": actor_id, **result}
 
     def passive_check(self, state, actor_id, ability, skill=None, tool=None, bonus=0):
@@ -164,7 +319,7 @@ class Rules:
         error = self._character_can_act(actor)
         if error:
             return error
-        result = self._check_from_sheet(actor, request)
+        result = self._check_from_sheet(actor, request, player_controlled=True)
         result["total"] = 10 + result["ability_modifier"] + result["proficiency_bonus"] + bonus
         result["passive"] = True
         return {"action": "passive_check", "actor": actor_id, **result}
@@ -182,8 +337,11 @@ class Rules:
         target = state.character(target_id) or state.monster(target_id)
         if not target:
             return refuse("unknown contestant")
-        first = self._check_from_sheet(actor, request)
-        second = self._check_from_sheet(target, request)
+        first = self._check_from_sheet(actor, request, player_controlled=True)
+        second = self._check_from_sheet(
+            target, request,
+            player_controlled="max_hp" in target and "inventory" in target,
+        )
         winner = None if first["total"] == second["total"] else (
             actor_id if first["total"] > second["total"] else target_id
         )
@@ -305,8 +463,23 @@ class Rules:
         return {"action": True, "bonus": True, "reaction": True, "movement": 1}
 
     def start_combat(self, state, pc_id):
-        combatants = [pc_id] + [m["id"] for m in state.monsters() if m["alive"]]
-        rolls = [(self.rng.randint(1, 20), cid) for cid in combatants]
+        pc = state.character(pc_id)
+        dexterity_modifier = srd2024.ability_modifier(pc["abilities"].get("dexterity", 10))
+        initiative_dice = self._take_player_dice("initiative")
+        if initiative_dice is None:
+            raw_roll = self.rng.randint(1, 20)
+            pc_roll = raw_roll + dexterity_modifier
+            initiative_rolls = [raw_roll]
+            initiative_mode = None
+        else:
+            raw_roll = initiative_dice["roll"]
+            pc_roll = raw_roll if initiative_dice["mode"] == "total" else raw_roll + dexterity_modifier
+            initiative_rolls = initiative_dice["rolls"]
+            initiative_mode = initiative_dice["mode"]
+        rolls = [(pc_roll, pc_id)]
+        for monster in state.monsters():
+            if monster["alive"]:
+                rolls.append((self.rng.randint(1, 20), monster["id"]))
         order = [cid for _, cid in sorted(rolls, key=lambda r: -r[0])]
         state.set_combat({
             "active": True, "round": 0, "order": order,
@@ -314,6 +487,10 @@ class Rules:
             "economy": self._fresh_economy(), "disengaged": False, "hidden": False,
             "dodging": False, "readied": False, "last_action": None, "helped": [],
             "initiative": {cid: roll for roll, cid in rolls},
+            "initiative_dice": {
+                "mode": initiative_mode, "rolls": initiative_rolls,
+                "total": pc_roll, "modifier": dexterity_modifier,
+            },
         })
 
     def current_actor(self, state):
@@ -347,7 +524,14 @@ class Rules:
         if pc.get("stable"):
             state.set_combat(None)
             return {"event": "stable", "character": pc["id"], "hp": 0}
-        roll, rolls = self.roll_d20()
+        dice = self._take_player_dice("death_save")
+        if dice is None:
+            roll, rolls = self.roll_d20()
+            dice_mode = None
+        else:
+            roll = dice["roll"]
+            rolls = dice["rolls"]
+            dice_mode = dice["mode"]
         successes = pc["death_successes"]
         failures = pc["death_failures"]
         if roll == 20:
@@ -358,7 +542,7 @@ class Rules:
             state.remove_condition(pc["id"], "Unconscious")
             return {
                 "event": "death_save", "character": pc["id"], "roll": roll,
-                "rolls": rolls, "success": True, "result": "regain_1_hp", "hp": 1,
+                "rolls": rolls, "dice_mode": dice_mode, "success": True, "result": "regain_1_hp", "hp": 1,
             }
         success = roll >= 10 and roll != 1
         if roll == 1:
@@ -369,7 +553,7 @@ class Rules:
             failures += 1
         save = {
             "event": "death_save", "character": pc["id"], "roll": roll,
-            "rolls": rolls, "success": success, "successes": successes,
+            "rolls": rolls, "dice_mode": dice_mode, "success": success, "successes": successes,
             "failures": failures, "hp": 0,
         }
         if failures >= 3:
@@ -409,6 +593,24 @@ class Rules:
         if not combat.get("order"):
             state.set_combat(None)
             return events
+        if combat.get("pending_death_save"):
+            try:
+                save = self._death_save(state, combat)
+            except DiceError as e:
+                events.append({
+                    "event": "dice_required", "character": combat["pc_id"],
+                    "purpose": "death_save", "reason": str(e),
+                })
+                state.set_combat(combat)
+                return events
+            combat["pending_death_save"] = False
+            if save:
+                events.append(save)
+            if not state.combat() or not state.combat().get("active"):
+                return events
+            self._reset_pc_turn(combat)
+            state.set_combat(combat)
+            return events
         combat["turn_index"] = (combat["turn_index"] + 1) % len(combat["order"])
         if combat["turn_index"] == 0:
             combat["round"] += 1
@@ -422,7 +624,16 @@ class Rules:
                         events.append(death)
                     return events
                 if pc["hp"] <= 0:
-                    save = self._death_save(state, combat)
+                    try:
+                        save = self._death_save(state, combat)
+                    except DiceError as e:
+                        combat["pending_death_save"] = True
+                        events.append({
+                            "event": "dice_required", "character": actor_id,
+                            "purpose": "death_save", "reason": str(e),
+                        })
+                        state.set_combat(combat)
+                        return events
                     if save:
                         events.append(save)
                     if not state.combat() or not state.combat().get("active"):
@@ -519,7 +730,8 @@ class Rules:
         weapon = srd2024.item(pc.get("equipped_weapon"))
         if not weapon or not weapon.get("damage"):
             result = self.resolve_attack(
-                pc["name"], target, 3, 8, 2, advantage=advantage
+                pc["name"], target, 3, 8, 2, advantage=advantage,
+                player_controlled=True,
             )
         else:
             damage = weapon["damage"]
@@ -553,6 +765,7 @@ class Rules:
             result = self.resolve_attack(
                 pc["name"], target, attack_bonus, damage_sides, damage_bonus,
                 advantage=advantage, damage_count=damage_count,
+                player_controlled=True,
             )
             result.update({
                 "weapon": weapon["id"], "attack_ability": attack_ability,
@@ -614,11 +827,13 @@ class Rules:
         if in_combat:
             if self.current_actor(state) != actor_id:
                 return refuse("not your turn")
+            if not combat["economy"]["action"]:
+                return refuse("no action left this turn")
+        result = self._check_from_sheet(actor, request, player_controlled=True)
+        if in_combat:
             error = self._consume_action(combat, "attempt")
             if error:
                 return error
-        result = self._check_from_sheet(actor, request)
-        if in_combat:
             state.set_combat(combat)
         return {
             "action": "attempt", "description": description.strip(),
@@ -671,10 +886,15 @@ class Rules:
             state.set_combat(combat)
         elif self.current_actor(state) != actor_id:
             return refuse("not your turn")
+        if not combat["economy"]["action"]:
+            return refuse("no action left this turn")
+        result = self._pc_attack(state, target, combat)
+        if result.get("refused"):
+            state.set_combat(combat)
+            return result
         error = self._consume_action(combat, "attack")
         if error:
             return error
-        result = self._pc_attack(state, target, combat)
         state.set_combat(combat)
         return result
 
@@ -692,8 +912,11 @@ class Rules:
         actor = state.character(actor_id)
         if target["room"] != actor["room"]:
             return refuse("target is not in your room")
-        combat["economy"]["bonus"] = False
         result = self._pc_attack(state, target, combat)
+        if result.get("refused"):
+            state.set_combat(combat)
+            return result
+        combat["economy"]["bonus"] = False
         result["action"] = "offhand_attack"
         state.set_combat(combat)
         return result
@@ -717,18 +940,29 @@ class Rules:
             state.set_combat(combat)
         elif self.current_actor(state) != actor_id:
             return refuse("not your turn")
+        if not combat["economy"]["action"]:
+            return refuse("no action left this turn")
+        damage_dice = self._take_player_dice("damage", sides=6, count=2)
         error = self._consume_action(combat, "cast_spell")
         if error:
             return error
         results = []
         for target in targets:
             save = self.saving_throw(target, "dexterity", 15)
-            base = self.roll(6, 2)
+            if damage_dice is None:
+                base = self.roll(6, 2)
+            elif damage_dice["mode"] == "face":
+                base = damage_dice["roll"]
+            else:
+                base = damage_dice["roll"]
             damage = base if not save["success"] else base // 2
             new_hp = self._damage_monster(state, target["id"], damage) if damage else target["hp"]
             results.append({**save, "damage": damage, "target_hp": new_hp})
         state.set_combat(combat)
-        return {"action": "cast_spell", "spell": "fireball", "targets": results}
+        return {
+            "action": "cast_spell", "spell": "fireball", "targets": results,
+            "damage_mode": damage_dice["mode"] if damage_dice else None,
+        }
 
     def stand(self, state, actor_id):
         actor = state.character(actor_id)
@@ -864,7 +1098,14 @@ class Rules:
         event = {"event": "encounter", "monster": template["name"], "room": room, "id": new_id}
         combat = state.combat()
         if not combat or not combat["active"]:
-            self.start_combat(state, pc_id)
+            try:
+                self.start_combat(state, pc_id)
+            except DiceError as e:
+                if not isinstance(e, DiceRequired):
+                    self.clear_player_dice()
+                event["dice_required"] = e.purpose or "initiative"
+                event["reason"] = str(e)
+                return event
             combat = state.combat()
             combat["started"] = True
             combat["turn_index"] = combat["order"].index(pc_id)

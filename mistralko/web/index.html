@@ -44,6 +44,7 @@
     <h1>🐉 Mistralko</h1>
     <div id="log"></div>
     <div id="error"></div>
+    <p class="muted">PC dice: type face 17 (raw), total 20 (final), or damage face 6.</p>
     <form id="turn-form">
       <input id="input" placeholder="What do you do?" autocomplete="off" />
       <button id="send" type="submit">Send</button>
@@ -106,6 +107,7 @@ function renderState(s) {
   }
   html += '<h2>Monsters</h2>';
   for (const m of s.monsters) {
+    if (!m.alive) continue;
     html += `<div class="card"><b>${m.name}</b> ${m.alive ? '' : '(dead)'}<br>HP ${m.hp}/${m.max_hp} · AC ${m.ac} · ${m.room}`;
     html += hpBar(m.hp, m.max_hp);
     if (m.conditions && m.conditions.length) html += `<div>${m.conditions.map(x => `<span class="tag cond">${x}</span>`).join('')}</div>`;

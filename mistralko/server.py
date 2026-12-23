@@ -42,7 +42,7 @@ def setup_encounter(state, rules):
 
 def create_dm(db_path="mistralko.db"):
     state = GameState(db_path)
-    rules = Rules()
+    rules = Rules(enforce_player_dice=True)
     if not state.characters():
         setup_encounter(state, rules)
     llm = MistralLLM(_api_key())

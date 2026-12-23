@@ -8,6 +8,7 @@ FILES = [
     "mistralko/server.py",
     "mistralko/dm.py",
     "mistralko/rules.py",
+    "mistralko/dice.py",
     "mistralko/tools.py",
     "mistralko/state.py",
     "mistralko/llm.py",

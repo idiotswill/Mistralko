@@ -471,7 +471,7 @@ class GameState:
             "safe_room": self.safe_room(),
             "time": self.time_minutes(),
             "characters": self.characters(),
-            "monsters": self.monsters(),
+            "monsters": [monster for monster in self.monsters() if monster["alive"]],
             "combat": self.combat(),
         }
         if include_world_memory:

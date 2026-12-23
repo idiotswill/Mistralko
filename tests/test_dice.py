@@ -1,0 +1,170 @@
+import unittest
+
+from mistralko.dice import parse_dice_text
+from mistralko.evals import FixedRng, fresh_combat, make_dm, narration, tool_call
+from mistralko.rules import Rules
+from mistralko.state import GameState
+
+
+class DiceParserTest(unittest.TestCase):
+    def test_face_total_damage_and_advantage_forms(self):
+        self.assertEqual(
+            parse_dice_text("attack face 17; damage face 6"),
+            [
+                {"purpose": "attack", "mode": "face", "values": [17]},
+                {"purpose": "damage", "mode": "face", "values": [6]},
+            ],
+        )
+        self.assertEqual(
+            parse_dice_text("I got 12 and 15 (faces)")[0]["values"], [12, 15]
+        )
+        self.assertEqual(parse_dice_text("total 20")[0]["mode"], "total")
+        self.assertEqual(parse_dice_text("17 (face + modifier)")[0]["mode"], "total")
+        self.assertEqual(parse_dice_text("just the dice 17")[0]["mode"], "face")
+        self.assertEqual(parse_dice_text("natural 20")[0]["mode"], "face")
+
+    def test_unlabeled_values_keep_chat_order(self):
+        specs = parse_dice_text("I punch; face 17; face 6")
+        self.assertEqual([spec["values"] for spec in specs], [[17], [6]])
+        self.assertTrue(all(spec["purpose"] is None for spec in specs))
+
+
+class PlayerDiceTest(unittest.TestCase):
+    def test_missing_check_dice_is_requested_then_face_is_used(self):
+        dm, _, _ = make_dm(
+            [],
+            [
+                tool_call("investigate", {"description": "search"}),
+                narration("Dice needed."),
+                tool_call("investigate", {"description": "search"}),
+                narration("Check resolved."),
+            ],
+        )
+        dm.rules.enforce_player_dice = True
+        missing = dm.take_turn("I investigate")
+        self.assertEqual(missing["events"][0]["dice_required"], "check")
+        result = dm.take_turn("face 13")
+        check = result["events"][0]
+        self.assertEqual(check["total"], 13)
+        self.assertTrue(check["success"])
+        self.assertEqual(check["dice_mode"], "face")
+
+    def test_unlabeled_dice_are_rejected_without_losing_retry(self):
+        dm, _, _ = make_dm(
+            [],
+            [
+                tool_call("investigate", {"description": "search"}),
+                narration("Dice needed."),
+                tool_call("investigate", {"description": "search"}),
+                narration("Check resolved."),
+            ],
+        )
+        dm.rules.enforce_player_dice = True
+        missing = dm.take_turn("I investigate; check 13")
+        self.assertEqual(missing["events"][0]["dice_required"], "check")
+        result = dm.take_turn("face 13")
+        self.assertEqual(result["events"][0]["total"], 13)
+
+    def test_total_check_does_not_add_modifier_again(self):
+        state = GameState()
+        state.create_character(
+            "ada", "Ada", hp=20, ac=15, room="gate-hall",
+            abilities={"wisdom": 14}, proficiencies={"skills": ["perception"]},
+        )
+        rules = Rules(FixedRng([]), enforce_player_dice=True)
+        rules.queue_player_dice(parse_dice_text("total 15"))
+        result = rules.ability_check(
+            state, "ada", "wisdom", 12, skill="perception"
+        )
+        self.assertEqual(result["total"], 15)
+        self.assertEqual(result["ability_modifier"], 2)
+        self.assertEqual(result["proficiency_bonus"], 2)
+        self.assertEqual(result["dice_mode"], "total")
+
+    def test_attack_and_damage_come_from_chat(self):
+        dm, state, _ = make_dm(
+            [], [tool_call("attack", {"target_id": "skel1"}), narration("Attack resolved.")]
+        )
+        dm.rules.enforce_player_dice = True
+        result = dm.take_turn("I punch; face 17; face 6")
+        attack = result["events"][0]
+        self.assertEqual(attack["total"], 20)
+        self.assertEqual(attack["damage"], 8)
+        self.assertEqual(state.monster("skel1")["hp"], 2)
+        self.assertFalse(state.combat()["economy"]["action"])
+
+    def test_miss_does_not_require_a_damage_die(self):
+        dm, state, _ = make_dm(
+            [], [tool_call("attack", {"target_id": "skel1"}), narration("Attack missed.")]
+        )
+        dm.rules.enforce_player_dice = True
+        result = dm.take_turn("I punch; face 1")
+        self.assertFalse(result["events"][0]["hit"])
+        self.assertNotIn("refused", result["events"][0])
+        self.assertEqual(state.monster("skel1")["hp"], 10)
+        self.assertFalse(state.combat()["economy"]["action"])
+
+    def test_missing_damage_preserves_attack_die_for_retry(self):
+        dm, state, _ = make_dm(
+            [],
+            [
+                tool_call("attack", {"target_id": "skel1"}), narration("Dice needed."),
+                tool_call("attack", {"target_id": "skel1"}), narration("Attack resolved."),
+            ],
+        )
+        dm.rules.enforce_player_dice = True
+        missing = dm.take_turn("I punch; face 17")
+        self.assertEqual(missing["events"][0]["dice_required"], "damage")
+        self.assertTrue(state.combat()["economy"]["action"])
+        result = dm.take_turn("I punch; face 6")
+        self.assertEqual(result["events"][0]["damage"], 8)
+        self.assertEqual(state.monster("skel1")["hp"], 2)
+
+    def test_attack_total_derives_natural_face(self):
+        state = GameState()
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        state.set_combat(fresh_combat())
+        rules = Rules(FixedRng([]), enforce_player_dice=True)
+        rules.queue_player_dice(parse_dice_text("attack total 23; damage total 9"))
+        result = rules.attack(state, "ada", "skel1")
+        self.assertEqual(result["attack_roll"], 20)
+        self.assertEqual(result["total"], 23)
+        self.assertTrue(result["critical"])
+        self.assertEqual(result["damage"], 9)
+
+    def test_initiative_uses_player_total(self):
+        state = GameState()
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        rules = Rules(FixedRng([5]), enforce_player_dice=True)
+        rules.queue_player_dice(parse_dice_text("initiative total 18"))
+        rules.start_combat(state, "ada")
+        combat = state.combat()
+        self.assertEqual(combat["initiative"]["ada"], 18)
+        self.assertEqual(combat["initiative"]["skel1"], 5)
+        self.assertEqual(combat["order"][0], "ada")
+
+    def test_death_save_pauses_then_uses_player_die(self):
+        state = GameState()
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        state.spawn_monster("skel2", "Skeleton", hp=10, ac=13, room="gate-hall")
+        state.update_character("ada", hp=0, alive=True)
+        state.add_condition("ada", "Unconscious")
+        combat = fresh_combat()
+        combat["turn_index"] = 2
+        state.set_combat(combat)
+        rules = Rules(FixedRng([]), enforce_player_dice=True)
+        missing = rules.advance_to_player_turn(state)
+        self.assertEqual(missing[0]["event"], "dice_required")
+        self.assertTrue(state.combat()["pending_death_save"])
+        rules.queue_player_dice(parse_dice_text("death save face 12"))
+        result = rules.advance_to_player_turn(state)
+        self.assertEqual(result[0]["event"], "death_save")
+        self.assertTrue(result[0]["success"])
+        self.assertEqual(state.character("ada")["death_successes"], 1)
+
+
+if __name__ == "__main__":
+    unittest.main()

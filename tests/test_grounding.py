@@ -1,0 +1,51 @@
+import unittest
+
+from mistralko.evals import make_dm, narration, tool_call
+from mistralko.state import GameState
+
+
+class GroundingRegressionTest(unittest.TestCase):
+    def test_dead_monsters_are_excluded_from_snapshot(self):
+        state = GameState()
+        state.create_character("ada", "Ada", hp=20, ac=15, room="gate-hall")
+        state.spawn_monster("skel1", "Skeleton", hp=10, ac=13, room="gate-hall")
+        state.update_monster("skel1", hp=0, alive=False)
+        self.assertEqual(state.snapshot()["monsters"], [])
+        self.assertEqual(len(state.monsters()), 1)
+
+    def test_unsupported_movement_and_loot_are_not_narrated(self):
+        dm, state, _ = make_dm(
+            [15],
+            [
+                tool_call("investigate", {"description": "search the room"}),
+                narration("You slip into the dry-well and take 7 gold from the bandit."),
+            ],
+        )
+        result = dm.take_turn("I investigate")
+        self.assertEqual(state.character("ada")["room"], "gate-hall")
+        self.assertEqual(state.character("ada")["inventory"], ["potion"])
+        self.assertNotIn("dry-well", result["narration"])
+        self.assertNotIn("take 7 gold", result["narration"])
+
+    def test_engine_discovery_can_be_narrated(self):
+        dm, _, _ = make_dm([], [])
+        events = [{"event": "discovery", "room": "dry-well", "gold": 11}]
+        text = dm._grounded_narration("You find 11 gold in the dry-well.", events)
+        self.assertEqual(text, "You find 11 gold in the dry-well.")
+
+    def test_unsupported_monster_turn_is_not_narrated(self):
+        dm, state, _ = make_dm(
+            [15, 4],
+            [
+                tool_call("attack", {"target_id": "skel1"}),
+                narration("The skeleton attacks you for 5 damage in round 2."),
+            ],
+        )
+        result = dm.take_turn("I attack")
+        self.assertEqual(state.character("ada")["hp"], 20)
+        self.assertNotIn("skeleton attacks", result["narration"])
+        self.assertNotIn("round 2", result["narration"])
+
+
+if __name__ == "__main__":
+    unittest.main()
